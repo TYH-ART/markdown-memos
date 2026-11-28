@@ -342,6 +342,7 @@ export class MemoComposer {
     if (!file || this.pendingAttachments.some((attachment) => attachment.kind === "vault" && attachment.file.path === file.path)) return;
     this.pendingAttachments.push({ kind: "vault", file, name: file.name, mime: inferMime(file.name), size: file.stat.size });
     this.renderPendingAttachments();
+    this.updateButtonState();
   }
 
   private renderPendingAttachments(): void {
@@ -377,6 +378,7 @@ export class MemoComposer {
     if (attachment.kind === "external" && attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl);
     this.pendingAttachments = this.pendingAttachments.filter((item) => item !== attachment);
     this.renderPendingAttachments();
+    this.updateButtonState();
   }
 
   private clearPendingAttachments(): void {

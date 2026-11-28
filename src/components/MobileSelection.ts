@@ -84,6 +84,84 @@ export function initialWord(text: string, offset: number): [number, number] {
   return [pos, Math.min(pos + 1, text.length)];
 }
 
+const BLOCK_TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "LI", "PRE", "BLOCKQUOTE", "TR", "DIV"]);
+const CONTAINER_ONLY_TAGS = new Set(["UL", "OL", "TABLE", "THEAD", "TBODY", "TFOOT", "SECTION", "ARTICLE"]);
+
+/**
+ * Extract clean plain text from a cloned rendered-Markdown selection fragment
+ * without HTML formatting spaces, duplicate block newlines, or leading/trailing spaces.
+ */
+export function extractSelectedText(fragment: Node): string {
+  let output = "";
+  let afterBreak = false;
+
+  const ensureLineBreak = (): void => {
+    if (!output) return;
+    output = output.replace(/[ \t]+$/, "");
+    if (!output.endsWith("\n")) output += "\n";
+    afterBreak = true;
+  };
+
+  const visit = (node: Node, insidePre: boolean, parentTag?: string): void => {
+    if (node.nodeType === 3) {
+      let value = node.textContent ?? "";
+      if (!value) return;
+      if (insidePre) {
+        output += value;
+        afterBreak = value.endsWith("\n");
+        return;
+      }
+      value = value.replace(/\u00A0/g, " ").replace(/[\u200B\uFEFF]/g, "");
+      if (/^[\r\n\t ]+$/.test(value)) {
+        if (value.includes("\n") || (parentTag && CONTAINER_ONLY_TAGS.has(parentTag)) || !output || afterBreak) {
+          return;
+        }
+        if (!output.endsWith(" ") && !output.endsWith("\n")) output += " ";
+        return;
+      }
+      if (afterBreak) {
+        value = value.replace(/^[\r\n]+/, "").replace(/^[ \t]+/, "");
+      }
+      value = value.replace(/\r\n?/g, "\n").replace(/\n[ \t]+/g, "\n").replace(/[ \t]+\n/g, "\n");
+      if (!value) return;
+      output += value;
+      afterBreak = value.endsWith("\n");
+      return;
+    }
+
+    if (node.nodeType !== 1 && node.nodeType !== 11) return;
+    if (node.nodeType === 1) {
+      const element = node as Element;
+      const tag = element.tagName?.toUpperCase() ?? "";
+      if (tag === "BUTTON" || element.classList?.contains("copy-code-button")) return;
+      if (tag === "BR") {
+        output = output.replace(/[ \t]+$/, "") + "\n";
+        afterBreak = true;
+        return;
+      }
+      const isBlock = BLOCK_TAGS.has(tag);
+      const nextPre = insidePre || tag === "PRE";
+      if (isBlock) ensureLineBreak();
+      const children = Array.from(element.childNodes);
+      for (const child of children) visit(child, nextPre, tag);
+      if (isBlock) ensureLineBreak();
+      return;
+    }
+
+    for (const child of Array.from(node.childNodes)) {
+      visit(child, insidePre, parentTag);
+    }
+  };
+
+  visit(fragment, false);
+  return output
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+$/, ""))
+    .join("\n")
+    .trim();
+}
+
 export function bindMobileSelection(display: HTMLElement): () => void {
   const surface = display.closest<HTMLElement>(".obsidian-memos-card") ?? display;
   const doc = display.ownerDocument;
@@ -126,7 +204,9 @@ export function bindMobileSelection(display: HTMLElement): () => void {
   const begin = (x: number, y: number) => {
     const caret = nearbyCaret(x, y);
     const body = display.querySelector(".obsidian-memos-card__content");
+    const title = display.querySelector(".obsidian-memos-card__title");
     if (!body || body.querySelector(".obsidian-memos-card__empty-content")) return;
+    const selectAllTarget = body.textContent?.trim() ? body : title ?? body;
     const range = doc.createRange();
     let blank = true;
     if (caret && readingText(caret.startContainer) && caret.startContainer.nodeType === 3) {
@@ -137,7 +217,7 @@ export function bindMobileSelection(display: HTMLElement): () => void {
       blank = false;
     }
     close();
-    if (blank) range.selectNodeContents(body);
+    if (blank) range.selectNodeContents(selectAllTarget);
     if (!range.toString().trim()) return;
     suppressClick = true;
     display.addClass("has-mobile-selection");
@@ -161,17 +241,13 @@ export function bindMobileSelection(display: HTMLElement): () => void {
       el.addEventListener("click", action, options);
       return el;
     };
-    // Range.toString omits the boundaries between rendered Markdown paragraphs.
-    const selectedText = () => {
-      const fragment = range.cloneContents();
-      fragment.querySelectorAll("p, h1, h2, h3, h4, h5, h6, li, pre, blockquote, br").forEach(el => el.after("\n"));
-      return (fragment.textContent ?? "").replace(/\n$/, "");
-    };
+    // Range.toString omits boundaries between rendered Markdown paragraphs and keeps HTML whitespace.
+    const selectedText = () => extractSelectedText(range.cloneContents());
     button("复制", "copy", () => {
       void copyText(doc, selectedText(), bridge).then(close, () => new Notice("复制失败，请重试"));
     });
     const selectAll = button("全选", "scan", () => {
-      range.selectNodeContents(body);
+      range.selectNodeContents(selectAllTarget);
       paint();
     });
     selectAll.hidden = blank;

@@ -711,13 +711,59 @@
   align-items: center;
 }
 
-.obsidian-memos-toolbar__search {
+.obsidian-memos-view .obsidian-memos-toolbar__search {
   width: 100%;
   height: 30px;
+  padding-right: 30px;
+  border: 1px solid var(--background-modifier-border);
+  box-shadow: none;
+  outline: none;
 }
 
-.obsidian-memos-toolbar__search-icon {
+.obsidian-memos-view .obsidian-memos-toolbar__search:hover,
+.obsidian-memos-view .obsidian-memos-toolbar__search:focus,
+.obsidian-memos-view .obsidian-memos-toolbar__search:focus-visible,
+.obsidian-memos-view .obsidian-memos-toolbar__search:active {
+  border-color: var(--background-modifier-border);
+  box-shadow: none;
+  outline: none;
+}
+
+.obsidian-memos-view .obsidian-memos-toolbar__search::-webkit-search-cancel-button {
   display: none;
+}
+
+.obsidian-memos-toolbar__search-submit {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  right: 3px;
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  box-shadow: none;
+  transform: translateY(-50%);
+}
+
+.obsidian-memos-toolbar__search-submit:hover,
+.obsidian-memos-toolbar__search-submit:focus-visible {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+  box-shadow: none;
+}
+
+.obsidian-memos-toolbar__search-submit > svg {
+  width: 15px;
+  height: 15px;
 }
 
 .obsidian-memos-toolbar__mobile-tag {
@@ -2576,29 +2622,29 @@ body.is-mobile .obsidian-memos-view-container.is-mobile .view-header,
   max-width: none;
   height: 40px;
   flex: 1 1 auto;
-  padding: 0 46px 0 44px;
+  padding: 0 42px 0 42px;
   border: 1px solid var(--background-modifier-border);
   border-radius: 999px;
   background: var(--background-secondary);
   box-shadow: none;
+  outline: none;
   color: var(--text-normal);
   font-weight: var(--font-normal);
   text-align: left;
 }
 
-.is-mobile .obsidian-memos-toolbar__search-icon {
-  position: absolute;
-  z-index: 2;
-  top: 50%;
-  left: calc(100% - 22px);
-  display: inline-flex;
-  width: 22px;
-  height: 22px;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-muted);
-  pointer-events: none;
-  transform: translate(-50%, -50%);
+.is-mobile .obsidian-memos-toolbar__search-submit {
+  right: 4px;
+  width: 34px;
+  height: 32px;
+  min-width: 34px;
+  min-height: 32px;
+  border-radius: 999px;
+}
+
+.is-mobile .obsidian-memos-toolbar__search-submit > svg {
+  width: 18px;
+  height: 18px;
 }
 
 .is-mobile .obsidian-memos-toolbar__mobile-tag {
@@ -2635,14 +2681,11 @@ body.is-mobile .obsidian-memos-view-container.is-mobile .view-header,
   height: 17px;
 }
 
-.is-mobile .obsidian-memos-toolbar__search-icon > svg {
-  width: 19px;
-  height: 19px;
-}
-
-.is-mobile .obsidian-memos-toolbar__search:focus {
-  border-color: var(--background-modifier-border-hover);
+.is-mobile .obsidian-memos-toolbar__search:focus,
+.is-mobile .obsidian-memos-toolbar__search:focus-visible {
+  border-color: var(--background-modifier-border);
   box-shadow: none;
+  outline: none;
 }
 
 .is-mobile .obsidian-memos-toolbar__search::-webkit-search-cancel-button {
@@ -2813,3 +2856,136 @@ body.is-mobile .obsidian-memos-view-container.is-mobile .view-header,
   box-shadow: none;
 }
 .is-mobile .obsidian-memos-mobile-upload-choices svg { width: 20px; height: 20px; }
+
+.memos-floating-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--layer-menu, 100);
+  pointer-events: none;
+}
+
+.memos-floating-menu {
+  position: fixed;
+  display: flex;
+  pointer-events: auto;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 12px;
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42), 0 2px 6px rgba(0, 0, 0, 0.22);
+  backdrop-filter: blur(12px);
+}
+
+.memos-floating-menu.is-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  padding: 5px;
+}
+
+.memos-floating-menu.is-column {
+  flex-direction: column;
+  min-width: 152px;
+  padding: 5px;
+  gap: 1px;
+}
+
+body .memos-floating-overlay .memos-floating-menu button.memos-floating-menu__item {
+  display: inline-flex;
+  align-items: center;
+  border: 0 !important;
+  border-radius: 8px;
+  background: transparent !important;
+  background-color: transparent !important;
+  color: var(--text-normal);
+  box-shadow: none !important;
+  font-size: var(--font-ui-medium);
+  font-weight: var(--font-normal);
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+body .memos-floating-overlay .memos-floating-menu.is-row button.memos-floating-menu__item {
+  justify-content: center;
+  min-height: 36px;
+  padding: 6px 12px;
+  gap: 6px;
+}
+
+body .memos-floating-overlay .memos-floating-menu.is-column button.memos-floating-menu__item {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 14px;
+  gap: 10px;
+}
+
+body .memos-floating-overlay .memos-floating-menu button.memos-floating-menu__item:hover:not(:disabled),
+body .memos-floating-overlay .memos-floating-menu button.memos-floating-menu__item:active:not(:disabled) {
+  background: var(--background-modifier-hover) !important;
+  background-color: var(--background-modifier-hover) !important;
+  box-shadow: none !important;
+}
+
+body .memos-floating-overlay .memos-floating-menu button.memos-floating-menu__item:disabled {
+  opacity: 0.36;
+  background: transparent !important;
+  background-color: transparent !important;
+  cursor: default;
+}
+
+body .memos-floating-overlay .memos-floating-menu button.memos-floating-menu__item.is-danger:not(:disabled):hover,
+body .memos-floating-overlay .memos-floating-menu button.memos-floating-menu__item.is-danger:not(:disabled):active {
+  color: var(--text-error);
+}
+
+body .memos-floating-overlay .memos-floating-menu button.memos-floating-menu__item.is-danger:not(:disabled):hover .memos-floating-menu__icon,
+body .memos-floating-overlay .memos-floating-menu button.memos-floating-menu__item.is-danger:not(:disabled):active .memos-floating-menu__icon {
+  color: var(--text-error);
+}
+
+.memos-floating-menu__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+}
+
+.memos-floating-menu__icon > svg {
+  width: 16px;
+  height: 16px;
+}
+
+.obsidian-memos-view:not(.is-mobile).is-search-active.is-list-collapsed .obsidian-memos-list-pane {
+  flex-basis: var(--memos-list-width);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.obsidian-memos-mobile-library__match-count {
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--interactive-accent) 20%, transparent);
+  color: var(--text-accent);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-medium);
+  line-height: 1.4;
+}
+
+.obsidian-memos-mobile-library__content-item.is-selected {
+  border-color: var(--interactive-accent);
+  background: color-mix(in srgb, var(--interactive-accent) 12%, var(--background-primary-alt));
+}
+
+.obsidian-memos-card__notebook {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--interactive-accent) 14%, var(--background-secondary));
+  color: var(--text-accent);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.4;
+}

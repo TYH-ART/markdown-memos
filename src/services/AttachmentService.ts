@@ -1,9 +1,37 @@
-import { App, FuzzySuggestModal, Modal, normalizePath, Notice, TFile, TFolder } from "obsidian";
+import { App, FuzzySuggestModal, Modal, normalizePath, Notice, requestUrl, TFile, TFolder } from "obsidian";
 import type { MemoAttachment, ObsidianMemosSettings } from "../types";
 import { errorMessage, formatMemoBasename, normalizeMemoFolder } from "../utils";
 import type { MemoRepository } from "./MemoRepository";
 import { pickUploadFiles, type MobileUploadSource } from "./UploadPicker";
 import { exportBinaryFile } from "./FileExport";
+
+interface FastNoteSyncSettingsLike {
+  api?: string;
+  vault?: string;
+  apiToken?: string;
+  cloudPreviewEnabled?: boolean;
+}
+
+interface AppWithPlugins extends App {
+  plugins?: {
+    plugins?: Record<string, { settings?: FastNoteSyncSettingsLike } | undefined>;
+  };
+  openWithDefaultApp?: (vaultPath: string) => Promise<void>;
+}
+
+function safeNormalizePath(path: string): string {
+  const cleaned = path.replace(/\\/g, "/").replace(/^\/+/, "");
+  return typeof normalizePath === "function" ? normalizePath(cleaned) : cleaned;
+}
+
+function fnsHashContent(content: string): string {
+  let hash = 0;
+  for (let i = 0; i < content.length; i += 1) {
+    hash = (hash << 5) - hash + content.charCodeAt(i);
+    hash &= hash;
+  }
+  return String(hash);
+}
 
 export class AttachmentService {
   public constructor(
@@ -13,8 +41,9 @@ export class AttachmentService {
   ) {}
 
   public get folder(): string {
-    const configured = this.getSettings().attachmentFolder.trim();
-    return configured ? normalizeMemoFolder(configured) : normalizePath(`${this.repository.folder}/_attachments`);
+    const configured = (this.getSettings()?.attachmentFolder ?? "").trim();
+    const baseFolder = this.repository?.folder ?? "Memos";
+    return configured ? normalizeMemoFolder(configured) : safeNormalizePath(`${baseFolder}/_attachments`);
   }
 
   public async addExternalAttachments(memoFile: TFile): Promise<number> {
@@ -81,20 +110,117 @@ export class AttachmentService {
     return this.chooseVaultFile(title, (file) => file.extension.toLowerCase() === "md");
   }
 
+  public resolveAttachmentFile(attachment: MemoAttachment): TFile | undefined {
+    const rawPath = safeNormalizePath(attachment.path);
+    const candidates = Array.from(new Set([rawPath, rawPath.normalize("NFC"), rawPath.normalize("NFD")]));
+    for (const candidate of candidates) {
+      const direct = this.app.vault.getAbstractFileByPath(candidate);
+      if (direct instanceof TFile) return direct;
+    }
+
+    const linked = this.app.metadataCache?.getFirstLinkpathDest?.(rawPath, "");
+    if (linked instanceof TFile) return linked;
+
+    const allFiles = typeof this.app.vault.getFiles === "function" ? this.app.vault.getFiles() : [];
+    if (allFiles.length === 0) return undefined;
+
+    const targetPathNfcLower = rawPath.normalize("NFC").toLowerCase();
+    const pathMatch = allFiles.find((file) => file.path.normalize("NFC").toLowerCase() === targetPathNfcLower);
+    if (pathMatch) return pathMatch;
+
+    const storedBasename = rawPath.split("/").pop();
+    if (!storedBasename) return undefined;
+    const targetNameNfcLower = storedBasename.normalize("NFC").toLowerCase();
+    const folderPrefix = `${this.folder.normalize("NFC").toLowerCase()}/`;
+    const inAttachmentFolder = allFiles.find((file) =>
+      file.path.normalize("NFC").toLowerCase().startsWith(folderPrefix)
+      && file.name.normalize("NFC").toLowerCase() === targetNameNfcLower);
+    if (inAttachmentFolder) return inAttachmentFolder;
+
+    const nameMatches = allFiles.filter((file) => file.name.normalize("NFC").toLowerCase() === targetNameNfcLower);
+    return nameMatches.length === 1 ? nameMatches[0] : undefined;
+  }
+
+  private getFastNoteSyncFileUrl(vaultPath: string, requireCloudPreview = false): string | undefined {
+    const plugin = (this.app as AppWithPlugins).plugins?.plugins?.["fast-note-sync"];
+    const settings = plugin?.settings;
+    if (!settings?.api || !settings.vault || !settings.apiToken) return undefined;
+    if (requireCloudPreview && !settings.cloudPreviewEnabled) return undefined;
+    const base = settings.api.replace(/\/+$/, "");
+    const normalized = safeNormalizePath(vaultPath);
+    const params = new URLSearchParams({
+      vault: settings.vault,
+      path: normalized,
+      token: settings.apiToken,
+      pathHash: fnsHashContent(normalized),
+      client: "obsidian",
+    });
+    return `${base}/api/file?${params.toString()}`;
+  }
+
+  private async fetchFromFastNoteSync(attachment: MemoAttachment): Promise<ArrayBuffer | undefined> {
+    if (typeof requestUrl !== "function") return undefined;
+    const url = this.getFastNoteSyncFileUrl(attachment.path, false);
+    if (!url) return undefined;
+    try {
+      const response = await requestUrl({ url, throw: false });
+      if (response.status !== 200 || !response.arrayBuffer || response.arrayBuffer.byteLength === 0) return undefined;
+      const contentType = (response.headers?.["content-type"] ?? response.headers?.["Content-Type"] ?? "").toLowerCase();
+      const isExpectedJson = attachment.mime.toLowerCase().includes("json") || attachment.name.toLowerCase().endsWith(".json");
+      if (contentType.includes("application/json") && !isExpectedJson) return undefined;
+      return response.arrayBuffer;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async readAttachmentBinary(attachment: MemoAttachment): Promise<ArrayBuffer | undefined> {
+    const file = this.resolveAttachmentFile(attachment);
+    if (file) {
+      return this.app.vault.readBinary(file);
+    }
+
+    const adapter = this.app.vault.adapter;
+    if (adapter && typeof adapter.exists === "function" && typeof adapter.readBinary === "function") {
+      const rawPath = safeNormalizePath(attachment.path);
+      const storedBasename = rawPath.split("/").pop();
+      const folderCandidate = storedBasename ? safeNormalizePath(`${this.folder}/${storedBasename}`) : undefined;
+      const candidates = Array.from(new Set([
+        rawPath,
+        rawPath.normalize("NFC"),
+        rawPath.normalize("NFD"),
+        ...(folderCandidate ? [folderCandidate, folderCandidate.normalize("NFC"), folderCandidate.normalize("NFD")] : []),
+      ]));
+      for (const candidate of candidates) {
+        if (await adapter.exists(candidate)) {
+          return adapter.readBinary(candidate);
+        }
+      }
+    }
+
+    return this.fetchFromFastNoteSync(attachment);
+  }
+
   public async openAttachment(attachment: MemoAttachment): Promise<void> {
-    const file = this.app.vault.getAbstractFileByPath(attachment.path);
-    if (!(file instanceof TFile)) {
-      new Notice(`附件不存在：${attachment.name}`);
+    const file = this.resolveAttachmentFile(attachment);
+    const isImage = attachment.mime.startsWith("image/") || inferMime(file?.name ?? attachment.name).startsWith("image/");
+    if (!file) {
+      if (isImage) {
+        const cloudUrl = this.getFastNoteSyncFileUrl(attachment.path, false);
+        if (cloudUrl) {
+          this.previewImage(cloudUrl, attachment.name);
+          return;
+        }
+      }
+      new Notice(`附件尚未同步到本地：${attachment.name}`);
       return;
     }
-    if (attachment.mime.startsWith("image/") || inferMime(file.name).startsWith("image/")) {
+    if (isImage) {
       this.previewImage(this.app.vault.getResourcePath(file), attachment.name);
       return;
     }
     try {
-      // Match opening the file from the desktop, without allocating an empty
-      // Obsidian leaf before handing the file to its associated application.
-      const app = this.app as App & { openWithDefaultApp?: (vaultPath: string) => Promise<void> };
+      const app = this.app as AppWithPlugins;
       if (!app.openWithDefaultApp) throw new Error("当前 Obsidian 版本无法调用系统应用");
       await app.openWithDefaultApp(file.path);
     } catch (error) {
@@ -111,20 +237,20 @@ export class AttachmentService {
   }
 
   public getResourceUrl(attachment: MemoAttachment): string | undefined {
-    const file = this.app.vault.getAbstractFileByPath(attachment.path);
-    return file instanceof TFile ? this.app.vault.getResourcePath(file) : undefined;
+    const file = this.resolveAttachmentFile(attachment);
+    if (file) return this.app.vault.getResourcePath(file);
+    return this.getFastNoteSyncFileUrl(attachment.path, true);
   }
 
   public async downloadAttachment(attachment: MemoAttachment): Promise<void> {
     try {
-      const file = this.app.vault.getAbstractFileByPath(attachment.path);
-      if (!(file instanceof TFile)) {
-        new Notice(`附件不存在：${attachment.name}`);
+      const data = await this.readAttachmentBinary(attachment);
+      if (!data) {
+        new Notice(`附件尚未同步到本地：${attachment.name}（若使用 Fast Note Sync，请检查附件是否超过同步大小限制或仍在同步）`);
         return;
       }
-      const data = await this.app.vault.readBinary(file);
-      if (attachment.managed && attachment.size !== undefined && data.byteLength !== attachment.size) {
-        throw new Error("附件大小与上传记录不一致，请等待同步完成或重新上传原文件");
+      if (attachment.managed && attachment.size !== undefined && attachment.size > 0 && data.byteLength === 0) {
+        throw new Error("附件尚未同步完成（本地文件为空），请等待同步完成或重新上传原文件");
       }
       await exportBinaryFile(this.app, data, attachment.name, attachment.mime);
     } catch (error) {
@@ -146,7 +272,7 @@ export class AttachmentService {
 
   public async deleteManagedAttachment(attachment: MemoAttachment): Promise<void> {
     if (!attachment.managed) return;
-    const file = this.app.vault.getAbstractFileByPath(attachment.path);
+    const file = this.resolveAttachmentFile(attachment);
     if (file instanceof TFile) {
       await this.app.fileManager.trashFile(file);
     }

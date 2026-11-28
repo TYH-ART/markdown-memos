@@ -2,7 +2,7 @@ import { Notice, Plugin, TAbstractFile } from "obsidian";
 import { MemoRepository } from "./services/MemoRepository";
 import { AttachmentService } from "./services/AttachmentService";
 import { ObsidianMemosSettingTab } from "./settings";
-import type { ObsidianMemosSettings } from "./types";
+import type { MemoNotebook, MemoRecord, ObsidianMemosSettings } from "./types";
 import { DEFAULT_MEMO_FOLDER, errorMessage, isPathInsideFolder, normalizeMemoFolder } from "./utils";
 import { MEMOS_VIEW_TYPE, MemosView } from "./views/MemosView";
 
@@ -62,6 +62,11 @@ export default class ObsidianMemosPlugin extends Plugin {
         }
       }),
     );
+    this.app.workspace.onLayoutReady(() => {
+      void this.syncNotebooksFromVault().then((changed) => {
+        if (changed) this.scheduleViewRefresh();
+      });
+    });
   }
 
   public override onunload(): void {
@@ -106,6 +111,80 @@ export default class ObsidianMemosPlugin extends Plugin {
     await this.saveData(this.settings);
   }
 
+  public async persistNotebooksToVault(): Promise<void> {
+    this.settings.notebooksUpdatedAt = Date.now();
+    await this.saveSettings();
+    try {
+      await this.repository.writeSyncedNotebooks(this.settings.memoNotebooks, this.settings.notebooksUpdatedAt);
+    } catch (error) {
+      console.warn("[Markdown Memos] 写入备忘录同步索引失败。", error);
+    }
+  }
+
+  public async syncNotebooksFromVault(memos?: MemoRecord[]): Promise<boolean> {
+    let changed = false;
+    const synced = await this.repository.readSyncedNotebooks();
+    const localUpdatedAt = typeof this.settings.notebooksUpdatedAt === "number" ? this.settings.notebooksUpdatedAt : 0;
+
+    if (synced) {
+      const normalizedSynced = normalizeNotebooks(synced.notebooks);
+      const syncedKey = serializeNotebookList(normalizedSynced);
+      const localKey = serializeNotebookList(this.settings.memoNotebooks);
+      if (synced.updatedAt > localUpdatedAt || (localUpdatedAt === 0 && isDefaultNotebookList(this.settings.memoNotebooks))) {
+        if (syncedKey !== localKey || this.settings.notebooksUpdatedAt !== synced.updatedAt) {
+          this.settings.memoNotebooks = normalizedSynced;
+          this.settings.notebooksUpdatedAt = synced.updatedAt;
+          changed = true;
+        }
+      } else if (localUpdatedAt > synced.updatedAt && syncedKey !== localKey) {
+        try {
+          await this.repository.writeSyncedNotebooks(this.settings.memoNotebooks, localUpdatedAt);
+        } catch (error) {
+          console.warn("[Markdown Memos] 更新备忘录同步索引失败。", error);
+        }
+      }
+    } else if (!isDefaultNotebookList(this.settings.memoNotebooks) || (memos && memos.length > 0)) {
+      const timestamp = localUpdatedAt || Date.now();
+      if (!localUpdatedAt) {
+        this.settings.notebooksUpdatedAt = timestamp;
+        await this.saveSettings();
+      }
+      try {
+        await this.repository.writeSyncedNotebooks(this.settings.memoNotebooks, timestamp);
+      } catch (error) {
+        console.warn("[Markdown Memos] 初始化备忘录同步索引失败。", error);
+      }
+    }
+
+    if (memos) {
+      const knownIds = new Set(this.settings.memoNotebooks.map((book) => book.id));
+      let addedCount = 0;
+      for (const memo of memos) {
+        // Ignore trashed memos so previously deleted notebooks are never recreated.
+        if (!memo.notebookId || memo.trashedAt || knownIds.has(memo.notebookId)) continue;
+        knownIds.add(memo.notebookId);
+        addedCount += 1;
+        this.settings.memoNotebooks.push({
+          id: memo.notebookId,
+          name: addedCount === 1 ? "同步的备忘录" : `同步的备忘录 ${addedCount}`,
+          private: false,
+          pinned: false,
+        });
+        changed = true;
+      }
+    }
+
+    if (!this.settings.memoNotebooks.some((book) => book.id === this.settings.activeMemoNotebookId)) {
+      this.settings.activeMemoNotebookId = this.settings.memoNotebooks[0]?.id ?? "default";
+      changed = true;
+    }
+
+    if (changed) {
+      await this.saveSettings();
+    }
+    return changed;
+  }
+
   private async loadSettings(): Promise<void> {
     const saved = (await this.loadData()) as Partial<ObsidianMemosSettings> | null;
     this.settings = {
@@ -142,8 +221,26 @@ export default class ObsidianMemosPlugin extends Plugin {
   }
 
   private isRelevantPath(path: string): boolean {
-    return isPathInsideFolder(path, this.settings.memoFolder);
+    if (isPathInsideFolder(path, this.settings.memoFolder)) return true;
+    return this.attachmentService ? isPathInsideFolder(path, this.attachmentService.folder) : false;
   }
+}
+
+function serializeNotebookList(notebooks: MemoNotebook[]): string {
+  return JSON.stringify(notebooks.map((book) => ({
+    id: book.id,
+    name: book.name,
+    private: book.private === true,
+    passwordHash: book.passwordHash ?? "",
+    pinned: book.pinned === true,
+  })));
+}
+
+function isDefaultNotebookList(notebooks: MemoNotebook[]): boolean {
+  if (notebooks.length !== 2) return false;
+  const [first, second] = notebooks;
+  return first?.id === "default" && first.name === "备忘录 1" && !first.private && !first.pinned
+    && second?.id === "private" && second.name === "私密备忘录" && second.private && !second.passwordHash && !second.pinned;
 }
 
 function normalizeComposerTags(value: unknown): string[] {

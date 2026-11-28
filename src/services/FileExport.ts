@@ -88,7 +88,13 @@ async function saveInVault(app: App, folder: string, name: string, data: ArrayBu
     throw new Error("请填写库内文件夹名称，例如 Downloads");
   }
   const dir = folder === "/" ? "" : normalizePath(folder);
-  if (dir && !app.vault.getAbstractFileByPath(dir)) await app.vault.createFolder(dir);
+  if (dir) {
+    let current = "";
+    for (const segment of dir.split("/").filter(Boolean)) {
+      current = normalizePath(current ? `${current}/${segment}` : segment);
+      if (!app.vault.getAbstractFileByPath(current)) await app.vault.createFolder(current);
+    }
+  }
   const dot = name.lastIndexOf(".");
   const stem = dot > 0 ? name.slice(0, dot) : name;
   const ext = dot > 0 ? name.slice(dot) : "";

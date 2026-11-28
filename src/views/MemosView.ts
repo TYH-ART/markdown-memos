@@ -1,5 +1,6 @@
 import { App, ItemView, Menu, Modal, Notice, Platform, setIcon, WorkspaceLeaf } from "obsidian";
 import type ObsidianMemosPlugin from "../main";
+import { showFloatingMenu } from "../components/FloatingMenu";
 import { bindSidebarDrag, mergeVisibleOrder } from "../components/MemoReorder";
 import { MemoCard } from "../components/MemoCard";
 import { MemoComposer } from "../components/MemoComposer";
@@ -45,6 +46,7 @@ export class MemosView extends ItemView {
   private activeNotebookId: string;
   private expandedNotebookId: string;
   private readonly unlockedNotebookIds = new Set<string>(["default"]);
+  private readonly searchCollapsedNotebookIds = new Set<string>();
   private mobileDrawerButton?: HTMLButtonElement;
 
   public constructor(
@@ -109,6 +111,15 @@ export class MemosView extends ItemView {
         return;
       }
 
+      if (typeof this.plugin.syncNotebooksFromVault === "function") {
+        await this.plugin.syncNotebooksFromVault(memos);
+        if (sequence !== this.refreshSequence) return;
+        if (!this.plugin.settings.memoNotebooks.some((book) => book.id === this.activeNotebookId)) {
+          this.activeNotebookId = this.plugin.settings.activeMemoNotebookId;
+          this.expandedNotebookId = this.activeNotebookId;
+        }
+      }
+
       this.allMemos = this.sortMemos(memos);
 
       this.folderLabel?.setText(this.plugin.repository.folder);
@@ -152,10 +163,13 @@ export class MemosView extends ItemView {
     this.registerDomEvent(this.mobileTagButton, "click", (event: MouseEvent) => this.openMobileTagMenu(event));
     const searchInput = searchShell.createEl("input", {
       cls: "obsidian-memos-toolbar__search",
-      attr: { type: "search", placeholder: " ", "aria-label": "搜索 Memos", autocomplete: "off" },
+      attr: { type: "search", placeholder: " ", "aria-label": "搜索 Memos", autocomplete: "off", enterkeyhint: "search" },
     });
-    const searchIcon = searchShell.createSpan({ cls: "obsidian-memos-toolbar__search-icon", attr: { "aria-hidden": "true" } });
-    setIcon(searchIcon, "search");
+    const searchSubmitButton = searchShell.createEl("button", {
+      cls: "clickable-icon obsidian-memos-toolbar__search-submit",
+      attr: { type: "button", "aria-label": "搜索", title: "搜索" },
+    });
+    setIcon(searchSubmitButton, "arrow-right");
     const filterSelect = toolbarActions.createEl("select", { cls: "dropdown obsidian-memos-toolbar__select", attr: { "aria-label": "Memo 类型筛选" } });
     addSelectOption(filterSelect, "all", "全部");
     addSelectOption(filterSelect, "note", "普通 Memo");
@@ -165,6 +179,9 @@ export class MemosView extends ItemView {
     filterSelect.value = this.plugin.settings.selectedFilter;
     this.tagSelect = toolbarActions.createEl("select", { cls: "dropdown obsidian-memos-toolbar__select", attr: { "aria-label": "标签筛选" } });
     const applySearch = (): void => {
+      if (this.searchQuery !== searchInput.value) {
+        this.searchCollapsedNotebookIds.clear();
+      }
       this.searchQuery = searchInput.value;
       searchShell.toggleClass("has-query", Boolean(this.searchQuery));
       // A search started from the main toolbar must keep the detail feed open,
@@ -175,8 +192,19 @@ export class MemosView extends ItemView {
     this.registerDomEvent(searchInput, "input", applySearch);
     searchInput.addEventListener("search", applySearch);
     this.registerDomEvent(searchInput, "compositionend", applySearch);
+    this.registerDomEvent(searchInput, "keydown", (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || event.isComposing) return;
+      event.preventDefault();
+      applySearch();
+      if (this.isMobileLayout()) searchInput.blur();
+    });
+    this.registerDomEvent(searchSubmitButton, "click", (event: MouseEvent) => {
+      event.preventDefault();
+      applySearch();
+      if (this.isMobileLayout()) searchInput.blur();
+    });
     this.registerDomEvent(searchInput, "focus", () => {
-      window.setTimeout(() => searchInput.setSelectionRange(0, 0), 0);
+      if (!searchInput.value) window.setTimeout(() => searchInput.setSelectionRange(0, 0), 0);
     });
     this.registerDomEvent(filterSelect, "change", () => {
       const value = filterSelect.value;
@@ -350,7 +378,60 @@ export class MemosView extends ItemView {
     if (!this.mobileNotebookList) return;
     this.mobileNotebookList.empty();
     const activeId = this.activeNotebookId;
+    const query = this.searchQuery.trim();
+    const searching = Boolean(query) && !this.showTrash;
     const notebooks = [...this.plugin.settings.memoNotebooks].sort((left, right) => Number(right.pinned === true) - Number(left.pinned === true));
+
+    if (searching) {
+      const grouped = new Map<string, MemoRecord[]>();
+      for (const memo of this.memos) {
+        const list = grouped.get(memo.notebookId);
+        if (list) list.push(memo);
+        else grouped.set(memo.notebookId, [memo]);
+      }
+      const matchedNotebooks = notebooks.filter((book) => (grouped.get(book.id)?.length ?? 0) > 0);
+      if (matchedNotebooks.length === 0) {
+        this.mobileNotebookList.createDiv({ cls: "obsidian-memos-mobile-library__contents-empty", text: "未找到匹配的备忘录" });
+        this.mobileTrashButton?.toggleClass("is-active", this.showTrash);
+        return;
+      }
+      for (const notebook of matchedNotebooks) {
+        const matches = grouped.get(notebook.id) ?? [];
+        const hasSelected = matches.some((memo) => memo.file.path === this.selectedPath);
+        const row = this.mobileNotebookList.createDiv({ cls: "obsidian-memos-mobile-library__row is-search-match" });
+        const button = row.createEl("button", {
+          cls: `obsidian-memos-mobile-library__item${hasSelected ? " is-active" : ""}`,
+          attr: { type: "button" },
+        });
+        const icon = button.createSpan({ cls: "obsidian-memos-mobile-library__item-icon", attr: { "aria-hidden": "true" } });
+        setIcon(icon, notebook.private ? "lock" : "notebook-tabs");
+        button.createSpan({ cls: "obsidian-memos-mobile-library__item-name", text: notebook.name });
+        button.createSpan({ cls: "obsidian-memos-mobile-library__match-count", text: String(matches.length) });
+        this.registerDomEvent(button, "click", (event: MouseEvent) => {
+          if (event.defaultPrevented) return;
+          this.searchCollapsedNotebookIds.delete(notebook.id);
+          const firstMatch = matches[0];
+          if (firstMatch) this.selectMemo(firstMatch);
+          this.renderMobileLibrary();
+        });
+        const expandButton = row.createEl("button", {
+          cls: "clickable-icon obsidian-memos-mobile-library__expand",
+          attr: { type: "button", "aria-label": "展开或收起匹配内容", title: "展开或收起匹配内容" },
+        });
+        const expanded = !this.searchCollapsedNotebookIds.has(notebook.id);
+        setIcon(expandButton, expanded ? "chevron-down" : "chevron-right");
+        this.registerDomEvent(expandButton, "click", (event: MouseEvent) => {
+          event.stopPropagation();
+          if (expanded) this.searchCollapsedNotebookIds.add(notebook.id);
+          else this.searchCollapsedNotebookIds.delete(notebook.id);
+          this.renderMobileLibrary();
+        });
+        if (expanded) this.renderNotebookContents(row, notebook.id, matches);
+      }
+      this.mobileTrashButton?.toggleClass("is-active", this.showTrash);
+      return;
+    }
+
     for (const notebook of notebooks) {
       const row = this.mobileNotebookList.createDiv({ cls: "obsidian-memos-mobile-library__row" });
       const button = row.createEl("button", {
@@ -361,14 +442,23 @@ export class MemosView extends ItemView {
       setIcon(icon, notebook.private ? "lock" : "notebook-tabs");
       button.createSpan({ cls: "obsidian-memos-mobile-library__item-name", text: notebook.name });
       row.dataset.sortKey = notebook.id;
-      this.bindArrangement(button, row, notebook.pinned ? "pinned-book" : "book", keys => {
-        const books = this.plugin.settings.memoNotebooks;
-        const ordered = keys.map(key => books.find(book => book.id === key)!);
-        this.plugin.settings.memoNotebooks = books.map(book => keys.includes(book.id) ? ordered.shift()! : book);
-      });
+      this.bindArrangement(
+        button,
+        row,
+        notebook.pinned ? "pinned-book" : "book",
+        keys => {
+          const books = this.plugin.settings.memoNotebooks;
+          const ordered = keys.map(key => books.find(book => book.id === key)!);
+          this.plugin.settings.memoNotebooks = books.map(book => keys.includes(book.id) ? ordered.shift()! : book);
+        },
+        this.isMobileLayout() ? () => this.openNotebookMenu(notebook, button) : undefined,
+        true,
+      );
       this.registerDomEvent(button, "contextmenu", (event: MouseEvent) => {
         event.preventDefault();
-        if (!row.parentElement?.hasClass("is-arranging")) this.openNotebookMenu(notebook, button);
+        if (!this.isMobileLayout() && !row.parentElement?.hasClass("is-arranging")) {
+          this.openNotebookMenu(notebook, button);
+        }
       });
       this.registerDomEvent(button, "click", (event: MouseEvent) => {
         if (!event.defaultPrevented) void this.selectNotebook(notebook);
@@ -393,19 +483,20 @@ export class MemosView extends ItemView {
     this.mobileTrashButton?.toggleClass("is-active", this.showTrash);
   }
 
-  private renderNotebookContents(container: HTMLElement, notebookId: string): void {
+  private renderNotebookContents(container: HTMLElement, notebookId: string, overrideMemos?: MemoRecord[]): void {
     const contents = container.createDiv({ cls: "obsidian-memos-mobile-library__contents" });
-    const memos = this.allMemos.filter((memo) => memo.notebookId === notebookId && !memo.trashedAt);
+    const searchMode = overrideMemos !== undefined;
+    const memos = overrideMemos ?? this.allMemos.filter((memo) => memo.notebookId === notebookId && !memo.trashedAt);
     if (memos.length === 0) {
       contents.createDiv({ cls: "obsidian-memos-mobile-library__contents-empty", text: "暂无内容" });
       return;
     }
     for (const memo of this.sidebarOrder(memos)) {
       const button = contents.createEl("button", {
-        cls: "obsidian-memos-mobile-library__content-item",
+        cls: `obsidian-memos-mobile-library__content-item${memo.file.path === this.selectedPath ? " is-selected" : ""}`,
         attr: { type: "button" },
       });
-      this.bindSidebarRow(button, memo);
+      if (!searchMode) this.bindSidebarRow(button, memo);
       button.addEventListener("contextmenu", event => {
         event.preventDefault();
         if (!contents.hasClass("is-arranging")) this.openListContextMenu(memo, event);
@@ -424,6 +515,12 @@ export class MemosView extends ItemView {
       const preview = [formatListDate(memo.modified), getSummary(memo.content)].filter(Boolean).join("  ");
       button.createDiv({ cls: "obsidian-memos-mobile-library__content-summary", text: preview });
       this.registerDomEvent(button, "click", async () => {
+        if (searchMode) {
+          this.showTrash = false;
+          this.mobileDetail = true;
+          this.selectMemo(memo);
+          return;
+        }
         if (this.activeNotebookId !== notebookId) {
           const notebook = this.plugin.settings.memoNotebooks.find(entry => entry.id === notebookId);
           if (!notebook) return;
@@ -473,25 +570,46 @@ export class MemosView extends ItemView {
     };
     this.plugin.settings.memoNotebooks.push(notebook);
     this.unlockedNotebookIds.add(notebook.id);
-    await this.plugin.saveSettings();
+    await this.saveNotebooks();
     this.renderMobileLibrary();
     await this.selectNotebook(notebook);
   }
 
-  private openNotebookMenu(notebook: MemoNotebook, anchor: HTMLElement): void {
+  private async saveNotebooks(): Promise<void> {
+    if (typeof this.plugin.persistNotebooksToVault === "function") {
+      await this.plugin.persistNotebooksToVault();
+      return;
+    }
+    await this.plugin.saveSettings();
+  }
+
+  private openNotebookMenu(notebook: MemoNotebook, anchor: HTMLElement): (() => void) | void {
+    const canDelete = this.plugin.settings.memoNotebooks.length > 1;
+    const rect = anchor.getBoundingClientRect();
+    if (this.isMobileLayout()) {
+      return showFloatingMenu(
+        anchor.ownerDocument,
+        { x: rect.left + 12, top: rect.top, bottom: rect.bottom },
+        [
+          { title: notebook.pinned ? "取消置顶" : "置顶", icon: "pin", onClick: () => void this.toggleNotebookPinned(notebook) },
+          { title: "重命名", icon: "pencil", onClick: () => void this.renameNotebook(notebook) },
+          { title: "删除备忘录", icon: "trash-2", disabled: !canDelete, danger: true, onClick: () => void this.deleteNotebook(notebook) },
+        ],
+        { layout: "column", placement: "below" },
+      );
+    }
     const menu = new Menu();
     menu.addItem((item) => item.setTitle(notebook.pinned ? "取消置顶" : "置顶").setIcon("pin").onClick(() => void this.toggleNotebookPinned(notebook)));
     menu.addItem((item) => item.setTitle("重命名").setIcon("pencil").onClick(() => void this.renameNotebook(notebook)));
     menu.addItem((item) => item.setTitle("删除备忘录").setIcon("trash-2")
-      .setDisabled(this.plugin.settings.memoNotebooks.length <= 1)
+      .setDisabled(!canDelete)
       .onClick(() => void this.deleteNotebook(notebook)));
-    const rect = anchor.getBoundingClientRect();
     menu.showAtPosition({ x: rect.left + rect.width / 2, y: rect.bottom });
   }
 
   private async toggleNotebookPinned(notebook: MemoNotebook): Promise<void> {
     notebook.pinned = notebook.pinned !== true;
-    await this.plugin.saveSettings();
+    await this.saveNotebooks();
     this.renderMobileLibrary();
   }
 
@@ -499,7 +617,7 @@ export class MemosView extends ItemView {
     const name = await this.promptNotebookName("重命名备忘录", notebook.name);
     if (!name?.trim()) return;
     notebook.name = name.trim();
-    await this.plugin.saveSettings();
+    await this.saveNotebooks();
     this.renderMobileLibrary();
   }
 
@@ -513,7 +631,7 @@ export class MemosView extends ItemView {
     if (this.activeNotebookId === notebook.id) this.activeNotebookId = fallback.id;
     if (this.plugin.settings.activeMemoNotebookId === notebook.id) this.plugin.settings.activeMemoNotebookId = fallback.id;
     this.expandedNotebookId = this.activeNotebookId;
-    await this.plugin.saveSettings();
+    await this.saveNotebooks();
     this.renderMobileLibrary();
     await this.refresh();
   }
@@ -535,7 +653,7 @@ export class MemosView extends ItemView {
           return;
         }
         notebook.passwordHash = await hashNotebookPassword(password);
-        await this.plugin.saveSettings();
+        await this.saveNotebooks();
       } else {
         const password = await requestText(this.app, `输入“${notebook.name}”的密码`, "请输入访问密码", "password");
         if (!password || await hashNotebookPassword(password) !== notebook.passwordHash) {
@@ -551,6 +669,11 @@ export class MemosView extends ItemView {
     this.showTrash = false;
     this.mobileDetail = showDetail;
     this.searchQuery = "";
+    const search = this.containerEl?.querySelector<HTMLInputElement>(".obsidian-memos-toolbar__search");
+    if (search) {
+      search.value = "";
+      search.parentElement?.removeClass("has-query");
+    }
     await this.plugin.saveSettings();
     this.renderMobileLibrary();
     await this.refresh();
@@ -576,8 +699,12 @@ export class MemosView extends ItemView {
   }
 
   private async emptyTrash(): Promise<void> {
-    if (!await confirmAction(this.app, "确定永久清空当前备忘录的回收站吗？此操作无法撤销。")) return;
-    await this.plugin.repository.emptyTrash();
+    if (!await confirmAction(this.app, "确定永久清空回收站中的 Memo 吗？此操作无法撤销。")) return;
+    const lockedNotebookIds = this.getLockedNotebookIds();
+    const trashed = this.allMemos.filter((memo) => memo.trashedAt && !lockedNotebookIds.has(memo.notebookId));
+    for (const memo of trashed) {
+      await this.plugin.repository.deleteMemo(memo.file);
+    }
     await this.refresh();
   }
 
@@ -596,6 +723,11 @@ export class MemosView extends ItemView {
       if (!this.showTrash) empty.createEl("p", { text: "在上方输入框开始记录。" });
       return;
     }
+
+    const showNotebookBadge = Boolean(this.searchQuery.trim()) && !this.showTrash;
+    const notebookNames = showNotebookBadge
+      ? new Map((this.plugin.settings.memoNotebooks ?? []).map((book) => [book.id, book.name]))
+      : undefined;
 
     for (const memo of this.memos) {
       if (sequence !== this.refreshSequence) return;
@@ -636,6 +768,7 @@ export class MemosView extends ItemView {
         getPopularTags: () => this.getPopularTags(3),
         isMobileLayout: () => this.isMobileLayout(),
         trashMode: this.showTrash,
+        notebookName: notebookNames?.get(memo.notebookId),
       });
       this.detailCards.push(card);
       await card.render();
@@ -657,13 +790,23 @@ export class MemosView extends ItemView {
     window.requestAnimationFrame(() => this.scrollSelectedIntoView(false));
   }
 
+  private getLockedNotebookIds(): Set<string> {
+    return new Set(
+      (this.plugin.settings.memoNotebooks ?? [])
+        .filter((book) => book.private && !this.unlockedNotebookIds?.has(book.id))
+        .map((book) => book.id),
+    );
+  }
+
   private async applyCurrentFilters(preferredPath?: string, sequence = this.refreshSequence): Promise<void> {
     const query = this.searchQuery.trim().toLocaleLowerCase();
     const selectedTag = this.plugin.settings.selectedTag;
     const selectedFilter = this.plugin.settings.selectedFilter;
     const activeNotebookId = this.activeNotebookId;
-    const filterByNotebook = true;
+    const lockedNotebookIds = this.getLockedNotebookIds();
+    const filterByNotebook = !query;
     this.memos = this.allMemos.filter((memo) => {
+      if (lockedNotebookIds.has(memo.notebookId)) return false;
       if (filterByNotebook && !this.showTrash && memo.notebookId !== activeNotebookId) return false;
       if (this.showTrash) {
         if (!memo.trashedAt) return false;
@@ -698,6 +841,7 @@ export class MemosView extends ItemView {
     }
     this.listCountLabel?.setText(this.memos.length === this.allMemos.length ? String(this.memos.length) : `${this.memos.length}/${this.allMemos.length}`);
     this.memoList?.setMemos(this.sidebarOrder(this.memos), this.selectedPath);
+    if (typeof this.renderMobileLibrary === "function") this.renderMobileLibrary();
     this.updateLayoutState();
     await this.renderDetail(sequence);
   }
@@ -801,13 +945,21 @@ export class MemosView extends ItemView {
     });
   }
 
-  private bindArrangement(handle: HTMLElement, row: HTMLElement, group: string, save: (keys: string[]) => void): void {
+  private bindArrangement(
+    handle: HTMLElement,
+    row: HTMLElement,
+    group: string,
+    save: (keys: string[]) => void,
+    onLongPress?: (event: PointerEvent) => (() => void) | void,
+    syncNotebooks = false,
+  ): void {
     bindSidebarDrag(handle, row, group, keys => {
       save(keys);
-      void this.plugin.saveSettings().catch(() => new Notice("排序保存失败，请重试"));
+      const persist = syncNotebooks ? this.saveNotebooks() : this.plugin.saveSettings();
+      void persist.catch(() => new Notice("排序保存失败，请重试"));
       this.renderMobileLibrary();
       this.memoList?.setMemos(this.sidebarOrder(this.memos), this.selectedPath);
-    });
+    }, onLongPress);
   }
 
   private sortMemos(memos: MemoRecord[]): MemoRecord[] {
@@ -948,6 +1100,8 @@ export class MemosView extends ItemView {
   private updateSelectedFeedItem(): void {
     const items = this.detailContentEl?.querySelectorAll<HTMLElement>(".obsidian-memos-feed-item");
     items?.forEach((item) => item.toggleClass("is-selected", item.dataset.memoPath === this.selectedPath));
+    const sidebarItems = this.mobileNotebookList?.querySelectorAll<HTMLElement>(".obsidian-memos-mobile-library__content-item");
+    sidebarItems?.forEach((item) => item.toggleClass("is-selected", item.dataset.memoPath === this.selectedPath));
   }
 
   private scrollSelectedIntoView(smooth: boolean): void {
@@ -981,6 +1135,7 @@ export class MemosView extends ItemView {
     this.containerEl.toggleClass("is-mobile", this.isMobileLayout());
     this.contentEl.toggleClass("is-mobile-detail", this.mobileDetail);
     this.contentEl.toggleClass("is-trash-mode", this.showTrash);
+    this.contentEl.toggleClass("is-search-active", Boolean(this.searchQuery.trim()) && !this.showTrash);
     this.mobileTrashToolbar?.toggleClass("is-visible", this.showTrash);
     this.mobileDrawerButton?.toggleClass("is-visible", this.isMobileLayout() && this.mobileDetail);
     this.splitEl.setCssProps({ "--memos-list-width": `${this.plugin.settings.listPaneWidth}px` });

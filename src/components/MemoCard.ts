@@ -18,6 +18,7 @@ export interface MemoCardOptions {
   getPopularTags?: () => string[];
   isMobileLayout?: () => boolean;
   trashMode?: boolean;
+  notebookName?: string;
 }
 
 export class MemoCard {
@@ -64,6 +65,13 @@ export class MemoCard {
       attr: { datetime: memo.created.toISOString() },
     });
     time.setAttr("title", `创建：${memo.created.toLocaleString()}\n修改：${memo.modified.toLocaleString()}`);
+    if (options.notebookName) {
+      metadata.createSpan({
+        cls: "obsidian-memos-card__notebook",
+        text: options.notebookName,
+        attr: { title: `所属备忘录：${options.notebookName}` },
+      });
+    }
     const actions = header.createDiv({ cls: "obsidian-memos-card__toolbar" });
     const moveButton = createIconButton(actions, "folder-input", "移动到其他备忘录");
     moveButton.toggleClass("is-hidden", options.trashMode === true || !options.onMove);

@@ -1,8 +1,15 @@
 import { App, getAllTags, normalizePath, parseYaml, stringifyYaml, TFile, TFolder } from "obsidian";
-import type { CreateMemoOptions, MemoAttachment, MemoFrontmatter, MemoRecord, MemoType, ObsidianMemosSettings } from "../types";
+import type { CreateMemoOptions, MemoAttachment, MemoFrontmatter, MemoNotebook, MemoRecord, MemoType, ObsidianMemosSettings } from "../types";
 import { extractMemoTags, formatLocalIso, formatMemoBasename, normalizeMemoFolder } from "../utils";
 
 const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)^(?:---|\.\.\.)\r?$\r?\n?/m;
+export const NOTEBOOKS_FILENAME = "_notebooks.md";
+export const NOTEBOOKS_SOURCE = "markdown-memos-notebooks";
+
+export interface SyncedNotebooksData {
+  notebooks: MemoNotebook[];
+  updatedAt: number;
+}
 
 interface ParsedDocument {
   frontmatter: MemoFrontmatter;
@@ -230,23 +237,105 @@ export class MemoRepository {
       throw new Error(`Memo 保存路径不是文件夹：${this.folder}`);
     }
 
-    const files = folder.children.filter((child): child is TFile => child instanceof TFile && child.extension.toLowerCase() === "md");
+    const files = folder.children.filter(
+      (child): child is TFile => child instanceof TFile
+        && child.extension.toLowerCase() === "md"
+        && child.name !== NOTEBOOKS_FILENAME,
+    );
     const settled = await Promise.allSettled(files.map((file) => this.readMemo(file)));
     const memos: MemoRecord[] = [];
 
     settled.forEach((result, index) => {
       if (result.status === "fulfilled") {
-        memos.push(result.value);
+        if (result.value.source !== NOTEBOOKS_SOURCE) {
+          memos.push(result.value);
+        }
         return;
       }
 
-        console.warn(`[Markdown Memos] 无法读取 ${files[index]?.path ?? "未知文件"}，已跳过。`, result.reason);
+      console.warn(`[Markdown Memos] 无法读取 ${files[index]?.path ?? "未知文件"}，已跳过。`, result.reason);
     });
 
     return memos.sort((left, right) => {
       const createdDifference = right.created.getTime() - left.created.getTime();
       return createdDifference || right.file.stat.ctime - left.file.stat.ctime || right.file.path.localeCompare(left.file.path);
     });
+  }
+
+  public getNotebooksFilePath(): string {
+    return normalizePath(`${this.folder}/${NOTEBOOKS_FILENAME}`);
+  }
+
+  public async readSyncedNotebooks(): Promise<SyncedNotebooksData | undefined> {
+    if (!this.app.vault || typeof this.app.vault.getAbstractFileByPath !== "function") {
+      return undefined;
+    }
+    const existing = this.app.vault.getAbstractFileByPath(this.getNotebooksFilePath());
+    if (!(existing instanceof TFile)) {
+      return undefined;
+    }
+    try {
+      const markdown = await this.app.vault.cachedRead(existing);
+      const parsed = this.parseDocument(markdown);
+      if (parsed.frontmatter.source !== NOTEBOOKS_SOURCE || !Array.isArray(parsed.frontmatter.notebooks)) {
+        return undefined;
+      }
+      const notebooks: MemoNotebook[] = parsed.frontmatter.notebooks.flatMap((item) => {
+        if (!item || typeof item !== "object") return [];
+        const candidate = item as Record<string, unknown>;
+        if (typeof candidate.id !== "string" || !candidate.id || typeof candidate.name !== "string" || !candidate.name.trim()) {
+          return [];
+        }
+        return [{
+          id: candidate.id,
+          name: candidate.name.trim(),
+          private: candidate.private === true,
+          passwordHash: typeof candidate.passwordHash === "string" && candidate.passwordHash ? candidate.passwordHash : undefined,
+          pinned: candidate.pinned === true,
+        }];
+      });
+      if (notebooks.length === 0) return undefined;
+      const rawUpdatedAt = parsed.frontmatter.updatedAt;
+      const updatedAt = typeof rawUpdatedAt === "number" && Number.isFinite(rawUpdatedAt)
+        ? rawUpdatedAt
+        : existing.stat?.mtime ?? 0;
+      return { notebooks, updatedAt };
+    } catch (error) {
+      console.warn("[Markdown Memos] 读取备忘录同步索引失败。", error);
+      return undefined;
+    }
+  }
+
+  public async writeSyncedNotebooks(notebooks: MemoNotebook[], updatedAt: number): Promise<void> {
+    if (!this.app.vault || typeof this.app.vault.getAbstractFileByPath !== "function") {
+      return;
+    }
+    await this.ensureFolder(this.folder);
+    const cleaned = notebooks.map((book) => ({
+      id: book.id,
+      name: book.name,
+      private: book.private === true,
+      ...(book.passwordHash ? { passwordHash: book.passwordHash } : {}),
+      pinned: book.pinned === true,
+    }));
+    const markdown = this.serializeDocument(
+      {
+        source: NOTEBOOKS_SOURCE,
+        updatedAt,
+        notebooks: cleaned,
+      },
+      "此文件由 Markdown Memos 自动维护，用于跨设备同步备忘录分组。",
+      false,
+    );
+    const path = this.getNotebooksFilePath();
+    const existing = this.app.vault.getAbstractFileByPath(path);
+    if (existing instanceof TFile) {
+      const current = await this.app.vault.read(existing);
+      if (current === markdown) return;
+      await this.app.vault.modify(existing, markdown);
+      return;
+    }
+    await this.app.vault.create(path, markdown);
   }
 
   private async readMemo(file: TFile): Promise<MemoRecord> {

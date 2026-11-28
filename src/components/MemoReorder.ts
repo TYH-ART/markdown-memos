@@ -77,7 +77,13 @@ export function armMemoReorder(host: HTMLElement, item: HTMLElement, commit: (pa
 }
 
 /** Keep the pressed DOM node in place until release so touch capture survives the drag. */
-export function bindSidebarDrag(handle: HTMLElement, row: HTMLElement, group: string, save: (keys: string[]) => void): void {
+export function bindSidebarDrag(
+  handle: HTMLElement,
+  row: HTMLElement,
+  group: string,
+  save: (keys: string[]) => void,
+  onLongPress?: (event: PointerEvent) => (() => void) | void,
+): void {
   const host = row.parentElement!;
   const doc = row.ownerDocument;
   const win = doc.defaultView!;
@@ -100,6 +106,8 @@ export function bindSidebarDrag(handle: HTMLElement, row: HTMLElement, group: st
     const options = { signal: controller.signal };
     let timer = 0;
     let frame = 0;
+    let longPressed = false;
+    let closeLongPress: (() => void) | undefined;
     let y = down.clientY;
     let x = down.clientX;
     let target: HTMLElement | undefined;
@@ -159,11 +167,29 @@ export function bindSidebarDrag(handle: HTMLElement, row: HTMLElement, group: st
         if (sorted.some((peer, index) => peer !== peers[index])) save(sorted.map(peer => peer.dataset.sortKey!));
       }
     };
-    timer = win.setTimeout(begin, 420);
+    timer = win.setTimeout(() => {
+      if (onLongPress) {
+        if (!row.isConnected) { finish(false); return; }
+        longPressed = true;
+        suppressClick = true;
+        const close = onLongPress(down);
+        closeLongPress = typeof close === "function" ? close : undefined;
+        return;
+      }
+      begin();
+    }, 420);
     doc.addEventListener("pointermove", event => {
       if (event.pointerId !== down.pointerId) return;
       x = event.clientX;
       y = event.clientY;
+      if (longPressed && !dragging) {
+        if (Math.hypot(x - down.clientX, y - down.clientY) > 14) {
+          closeLongPress?.();
+          closeLongPress = undefined;
+          begin();
+        }
+        return;
+      }
       if (!dragging && Math.hypot(x - down.clientX, y - down.clientY) > 6) {
         if (event.pointerType === "mouse") begin();
         else finish(false);
@@ -172,6 +198,11 @@ export function bindSidebarDrag(handle: HTMLElement, row: HTMLElement, group: st
     }, { ...options, passive: false });
     doc.addEventListener("pointerup", event => {
       if (event.pointerId !== down.pointerId) return;
+      if (longPressed && !dragging) {
+        win.clearTimeout(timer);
+        controller.abort();
+        return;
+      }
       if (dragging) { x = event.clientX; y = event.clientY; mark(); }
       finish(true);
     }, options);

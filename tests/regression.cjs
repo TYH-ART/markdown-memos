@@ -633,3 +633,389 @@ test('Mobile never loads Electron for desktop dialogs or upload paths', async ()
   assert.equal(await getDesktopDialog(), undefined);
   assert.equal(await getDesktopUploadPath({ path: 'desktop-only' }), '');
 });
+
+test('Global search spans all unlocked notebooks while keeping locked private notebooks hidden', async () => {
+  const { MemosView } = load('src/views/MemosView.ts', { obsidian: {
+    ItemView: class {}, Modal: class {}, FuzzySuggestModal: class {}, PluginSettingTab: class {},
+  } });
+  const makeMemo = (path, notebookId, content) => ({
+    file: { path, basename: path },
+    notebookId,
+    content,
+    tags: [],
+    attachments: [],
+    type: 'note',
+    completed: false,
+    archived: false,
+    pinned: false,
+    frontmatter: {},
+  });
+  const view = {
+    activeNotebookId: 'default',
+    showTrash: false,
+    searchQuery: '',
+    refreshSequence: 1,
+    unlockedNotebookIds: new Set(['default']),
+    allMemos: [
+      makeMemo('a.md', 'default', '共享关键词 alpha'),
+      makeMemo('b.md', 'work', '共享关键词 beta'),
+      makeMemo('c.md', 'private', '共享关键词 secret'),
+    ],
+    memos: [],
+    plugin: {
+      settings: {
+        selectedTag: null,
+        selectedFilter: 'all',
+        memoNotebooks: [
+          { id: 'default', name: '备忘录', private: false },
+          { id: 'work', name: '工作', private: false },
+          { id: 'private', name: '私密', private: true },
+        ],
+      },
+    },
+    getLockedNotebookIds: MemosView.prototype.getLockedNotebookIds,
+    sidebarOrder: (items) => items,
+    updateLayoutState() {},
+    renderDetail: async () => {},
+  };
+
+  await MemosView.prototype.applyCurrentFilters.call(view);
+  assert.deepEqual(view.memos.map(m => m.file.path), ['a.md']);
+
+  view.searchQuery = '共享关键词';
+  await MemosView.prototype.applyCurrentFilters.call(view);
+  assert.deepEqual(view.memos.map(m => m.file.path), ['a.md', 'b.md']);
+
+  view.unlockedNotebookIds.add('private');
+  await MemosView.prototype.applyCurrentFilters.call(view);
+  assert.deepEqual(view.memos.map(m => m.file.path), ['a.md', 'b.md', 'c.md']);
+});
+
+test('Remote attachments resolve across Unicode normalization, basename fallback, and Fast Note Sync cloud download', async () => {
+  class TFile {
+    constructor(filePath, buffer) {
+      this.path = filePath;
+      this.name = filePath.split('/').pop();
+      this.buffer = buffer;
+    }
+  }
+  const nfdName = 'cafe\u0301.pdf';
+  const nfcPath = 'Memos/_attachments/20261128-caf\u00e9.pdf';
+  const nfdFile = new TFile(`Memos/_attachments/20261128-${nfdName}`, Uint8Array.from([1, 2, 3, 4]).buffer);
+  const movedFile = new TFile('Other/_attachments/20261128-unique.docx', Uint8Array.from([5, 6, 7]).buffer);
+  const files = [nfdFile, movedFile];
+  const exported = [];
+  const notices = [];
+  const dir = await mkdtemp(path.join(tmpdir(), 'memos-remote-dl-'));
+  try {
+    const app = {
+      vault: {
+        getAbstractFileByPath: (p) => files.find(f => f.path === p),
+        getFiles: () => files,
+        readBinary: async (f) => f.buffer.slice(0),
+      },
+      metadataCache: { getFirstLinkpathDest: () => null },
+      loadLocalStorage: () => dir,
+      plugins: {
+        plugins: {
+          'fast-note-sync': {
+            settings: { api: 'https://sync.example', vault: 'main', apiToken: 'tok', cloudPreviewEnabled: true },
+          },
+        },
+      },
+    };
+    const { AttachmentService } = load('src/services/AttachmentService.ts', {
+      obsidian: {
+        TFile,
+        TFolder: class {},
+        Modal: class {},
+        FuzzySuggestModal: class {},
+        Notice: class { constructor(msg) { notices.push(msg); } },
+        Platform: { isDesktopApp: true },
+        normalizePath: (p) => p,
+        requestUrl: async ({ url }) => {
+          exported.push(url);
+          return { status: 200, headers: { 'content-type': 'application/octet-stream' }, arrayBuffer: Uint8Array.from([9, 8, 7]).buffer };
+        },
+      },
+    });
+    const service = new AttachmentService(app, { folder: 'Memos' }, () => ({ memoFolder: 'Memos', attachmentFolder: '' }));
+
+    assert.equal(service.resolveAttachmentFile({ path: nfcPath, name: 'café.pdf', mime: 'application/pdf', managed: true }), nfdFile);
+    assert.equal(service.resolveAttachmentFile({ path: 'Memos/_attachments/20261128-unique.docx', name: 'unique.docx', mime: 'application/octet-stream', managed: true }), movedFile);
+
+    await service.downloadAttachment({ path: nfcPath, name: 'café.pdf', mime: 'application/pdf', size: 99, managed: true });
+    assert.deepEqual(await readFile(path.join(dir, 'café.pdf')), Buffer.from([1, 2, 3, 4]));
+
+    await service.downloadAttachment({ path: 'Memos/_attachments/cloud-only.bin', name: 'cloud-only.bin', mime: 'application/octet-stream', size: 3, managed: true });
+    assert.ok(exported[0].includes('/api/file?'));
+    assert.deepEqual(await readFile(path.join(dir, 'cloud-only.bin')), Buffer.from([9, 8, 7]));
+
+    const emptyFile = new TFile('Memos/_attachments/empty.bin', new ArrayBuffer(0));
+    files.push(emptyFile);
+    await service.downloadAttachment({ path: emptyFile.path, name: 'empty.bin', mime: 'application/octet-stream', size: 120, managed: true });
+    assert.match(notices.at(-1), /本地文件为空/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('Mobile long-press extractSelectedText removes stray spaces, HTML indentation, and duplicate newlines', () => {
+  const { extractSelectedText } = load('src/components/MobileSelection.ts', { obsidian: {} });
+  const textNode = (text) => ({ nodeType: 3, textContent: text });
+  const el = (tag, children = [], classes = []) => ({
+    nodeType: 1,
+    tagName: tag,
+    childNodes: children,
+    classList: { contains: (c) => classes.includes(c) },
+  });
+  const frag = (...children) => ({ nodeType: 11, childNodes: children });
+
+  const single = frag(el('P', [textNode('  user@example.com\u00A0 ')]), textNode('\n'));
+  assert.equal(extractSelectedText(single), 'user@example.com');
+
+  const multi = frag(
+    el('P', [textNode('第一行'), el('BR'), textNode('\n第二行 ')]),
+    textNode('\n'),
+    el('UL', [
+      textNode('\n  '),
+      el('LI', [textNode('项目一 ')]),
+      textNode('\n  '),
+      el('LI', [textNode('项目二')]),
+      textNode('\n'),
+    ]),
+    el('PRE', [el('CODE', [textNode('  const x = 1;\n')]), el('BUTTON', [textNode('Copy')], ['copy-code-button'])]),
+  );
+  assert.equal(extractSelectedText(multi), '第一行\n第二行\n项目一\n项目二\n  const x = 1;');
+});
+
+test('Synced notebooks file round-trips cleanly and is excluded from memo listing', async () => {
+  class TFile {
+    constructor(filePath, text) {
+      this.path = filePath;
+      this.name = filePath.split('/').pop();
+      this.extension = 'md';
+      this.text = text;
+      this.stat = { ctime: 1, mtime: 10 };
+    }
+  }
+  class TFolder { constructor(children = []) { this.children = children; } }
+  const nodes = new Map();
+  const folder = new TFolder([]);
+  nodes.set('Memos', folder);
+  const vault = {
+    getAbstractFileByPath: (p) => nodes.get(p),
+    createFolder: async () => {},
+    create: async (p, text) => { const f = new TFile(p, text); nodes.set(p, f); folder.children.push(f); return f; },
+    read: async (f) => f.text,
+    cachedRead: async (f) => f.text,
+    modify: async (f, text) => { f.text = text; },
+  };
+  const { MemoRepository } = load('src/services/MemoRepository.ts', {
+    obsidian: {
+      TFile, TFolder, normalizePath: (p) => p, parseYaml: JSON.parse, stringifyYaml: JSON.stringify,
+    },
+  });
+  const repo = new MemoRepository({ vault, metadataCache: { getFileCache: () => null } }, () => ({ memoFolder: 'Memos', activeMemoNotebookId: 'default' }));
+  await repo.writeSyncedNotebooks([
+    { id: 'default', name: '备忘录', private: false, pinned: true },
+    { id: 'work', name: '工作', private: false, pinned: false },
+  ], 1700000000000);
+  await repo.createMemo('正文内容', { notebookId: 'work' });
+
+  const synced = await repo.readSyncedNotebooks();
+  assert.equal(synced.updatedAt, 1700000000000);
+  assert.deepEqual(synced.notebooks.map(b => [b.id, b.name, b.pinned]), [['default', '备忘录', true], ['work', '工作', false]]);
+
+  const memos = await repo.getMemos();
+  assert.equal(memos.length, 1);
+  assert.equal(memos[0].notebookId, 'work');
+});
+
+test('Mobile notebook long press opens the 3-item menu without selecting, and dragging closes it', () => {
+  const { bindSidebarDrag } = load('src/components/MemoReorder.ts');
+  const doc = new EventTarget();
+  const win = new EventTarget();
+  let hold;
+  Object.assign(win, { setTimeout(fn) { hold = fn; return 1; }, clearTimeout() { hold = undefined; },
+    requestAnimationFrame() { return 1; }, cancelAnimationFrame() {} });
+  doc.defaultView = win;
+  const classes = () => { const values = new Set(); return { addClass: n => values.add(n),
+    removeClass: (...names) => names.forEach(n => values.delete(n)), hasClass: n => values.has(n) }; };
+  const host = { ...classes(), children: [], parentElement: null, contains: n => host.children.includes(n) };
+  const row = Object.assign(new EventTarget(), classes(), { dataset: { sortKey: 'book-1', sortGroup: 'book' },
+    ownerDocument: doc, isConnected: true, parentElement: host, closest() { return this; },
+    setPointerCapture() {}, hasPointerCapture: () => true, releasePointerCapture() {},
+    getBoundingClientRect: () => ({ top: 0, bottom: 40, height: 40 }) });
+  host.children.push(row);
+  doc.elementFromPoint = () => row;
+
+  let opened = 0, closed = 0;
+  bindSidebarDrag(row, row, 'book', () => {}, () => { opened += 1; return () => { closed += 1; }; });
+  const down = { button: 0, pointerId: 3, isPrimary: true, pointerType: 'touch', clientX: 20, clientY: 20 };
+  send(row, 'pointerdown', down);
+  hold();
+  assert.equal(opened, 1);
+  send(doc, 'pointerup', down);
+  assert.equal(closed, 0);
+  assert.equal(send(row, 'click', {}).defaultPrevented, true);
+
+  send(row, 'pointerdown', down);
+  hold();
+  assert.equal(opened, 2);
+  send(doc, 'pointermove', { ...down, clientY: 60 });
+  assert.equal(closed, 1);
+  send(doc, 'pointerup', { ...down, clientY: 60 });
+});
+
+test('Mobile text editing menu opens as a WeChat-style vertical popover below the caret bar', async () => {
+  let nativeMenuOpened = false;
+  class Menu {
+    addItem() {}
+    onHide() {}
+    showAtMouseEvent() { nativeMenuOpened = true; }
+  }
+  const createdButtons = [];
+  let menuNode;
+  const makeNode = (tag, cls = '') => {
+    const node = Object.assign(new EventTarget(), {
+      tagName: tag.toUpperCase(),
+      cls,
+      style: {},
+      offsetWidth: 152,
+      offsetHeight: 124,
+      offsetLeft: 24,
+      offsetTop: 8,
+      classList: { add() {}, remove() {} },
+      setCssStyles(styles) { Object.assign(this.style, styles); },
+      createDiv(opts) {
+        const child = makeNode('div', opts?.cls ?? '');
+        if (child.cls.includes('memos-floating-menu')) menuNode = child;
+        return child;
+      },
+      createSpan() { return makeNode('span'); },
+      createEl(childTag, opts) {
+        const child = makeNode(childTag, opts?.cls ?? '');
+        if (opts?.text) child.text = opts.text;
+        if (childTag === 'button') createdButtons.push(child);
+        return child;
+      },
+      contains: () => false,
+      remove() { this.removed = true; },
+    });
+    return node;
+  };
+  const doc = Object.assign(new EventTarget(), {
+    body: makeNode('body'),
+  });
+  const win = Object.assign(new EventTarget(), {
+    innerWidth: 390,
+    innerHeight: 844,
+    setTimeout() { return 1; },
+    getComputedStyle: () => ({ lineHeight: '20px', fontSize: '15px', borderLeftWidth: '1px', borderTopWidth: '1px', wordBreak: 'normal' }),
+    Capacitor: {
+      isPluginAvailable: () => true,
+      Plugins: { Clipboard: { read: async () => ({ value: '来自手机剪贴板' }), write: async () => {} } },
+    },
+  });
+  doc.defaultView = win;
+
+  const { openTextEditingMenu } = load('src/components/TextEditingMenu.ts', {
+    obsidian: { Menu, Platform: { isMobile: true }, setIcon() {}, Notice: class {} },
+    window: win,
+  });
+  const input = Object.assign(new Control('abc'), {
+    tagName: 'TEXTAREA',
+    ownerDocument: doc,
+    isConnected: true,
+    scrollLeft: 0,
+    scrollTop: 0,
+    classList: { add() {}, remove() {} },
+    getBoundingClientRect: () => ({ left: 10, right: 360, top: 200, bottom: 320, width: 350, height: 120 }),
+    setRangeText(text, start, end) { this.value = this.value.slice(0, start) + text + this.value.slice(end); },
+  });
+  input.setSelectionRange(3, 3);
+  openTextEditingMenu(input, { preventDefault() {}, stopPropagation() {}, clientX: 50, clientY: 220 });
+  assert.equal(nativeMenuOpened, false);
+  assert.match(menuNode.cls, /is-column/);
+  assert.ok(parseInt(menuNode.style.top, 10) > 220);
+  assert.equal(createdButtons.length, 3);
+  send(createdButtons[1], 'click', {});
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(input.value, 'abc来自手机剪贴板');
+});
+
+test('Global search sidebar renders only matched notebooks with match counts and matching items', () => {
+  const { MemosView } = load('src/views/MemosView.ts', { obsidian: {
+    ItemView: class {}, Modal: class {}, FuzzySuggestModal: class {}, PluginSettingTab: class {}, setIcon() {},
+  } });
+  const makeNode = (cls = '', text = '') => {
+    const node = Object.assign(new EventTarget(), {
+      cls, text, children: [], dataset: {},
+      empty() { this.children = []; },
+      toggleClass() {},
+      hasClass: () => false,
+      createDiv(opts = {}) { const c = makeNode(opts.cls, opts.text); this.children.push(c); return c; },
+      createSpan(opts = {}) { const c = makeNode(opts.cls, opts.text); this.children.push(c); return c; },
+      createEl(tag, opts = {}) { const c = makeNode(opts.cls, opts.text); c.tag = tag; this.children.push(c); return c; },
+    });
+    return node;
+  };
+  const notebookList = makeNode('list');
+  const view = {
+    mobileNotebookList: notebookList,
+    activeNotebookId: 'default',
+    expandedNotebookId: 'default',
+    searchQuery: '关键词',
+    showTrash: false,
+    selectedPath: 'b.md',
+    searchCollapsedNotebookIds: new Set(),
+    allMemos: [],
+    memos: [
+      { file: { path: 'b.md' }, notebookId: 'work', content: '工作关键词', modified: new Date(), pinned: false, frontmatter: {} },
+    ],
+    plugin: {
+      settings: {
+        memoNotebooks: [
+          { id: 'default', name: '备忘录', private: false },
+          { id: 'work', name: '工作', private: false },
+        ],
+      },
+    },
+    registerDomEvent() {},
+    sidebarOrder: (items) => items,
+    renderNotebookContents: MemosView.prototype.renderNotebookContents,
+  };
+  MemosView.prototype.renderMobileLibrary.call(view);
+  assert.equal(notebookList.children.length, 1);
+  const row = notebookList.children[0];
+  assert.match(row.cls, /is-search-match/);
+  const itemBtn = row.children[0];
+  assert.equal(itemBtn.children.find(c => c.cls.includes('item-name')).text, '工作');
+  assert.equal(itemBtn.children.find(c => c.cls.includes('match-count')).text, '1');
+});
+
+test('Trashed memos from deleted notebooks do not recreate placeholder synced notebooks', async () => {
+  const { default: ObsidianMemosPlugin } = load('src/main.ts', {
+    obsidian: { Plugin: class {}, PluginSettingTab: class {}, ItemView: class {}, Modal: class {}, FuzzySuggestModal: class {}, Notice: class {}, Platform: { isDesktop: true }, normalizePath: (p) => p },
+  });
+  const plugin = Object.create(ObsidianMemosPlugin.prototype);
+  plugin.settings = {
+    memoFolder: 'Memos',
+    activeMemoNotebookId: 'default',
+    notebooksUpdatedAt: 100,
+    memoNotebooks: [
+      { id: 'default', name: '备忘录', private: false, pinned: false },
+      { id: 'private', name: '私密备忘录', private: true, pinned: false },
+    ],
+  };
+  plugin.repository = {
+    readSyncedNotebooks: async () => ({ notebooks: plugin.settings.memoNotebooks, updatedAt: 100 }),
+    writeSyncedNotebooks: async () => {},
+  };
+  plugin.saveSettings = async () => {};
+  const changed = await ObsidianMemosPlugin.prototype.syncNotebooksFromVault.call(plugin, [
+    { notebookId: 'deleted-book', trashedAt: new Date() },
+    { notebookId: 'active-synced-book', trashedAt: undefined },
+  ]);
+  assert.equal(changed, true);
+  assert.deepEqual(plugin.settings.memoNotebooks.map(b => b.id), ['default', 'private', 'active-synced-book']);
+});
