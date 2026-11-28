@@ -1,9 +1,9 @@
-import { App, FuzzySuggestModal, Modal, normalizePath, Notice, requestUrl, TFile, TFolder } from "obsidian";
+import { App, FuzzySuggestModal, Menu, Modal, normalizePath, Notice, Platform, requestUrl, TFile, TFolder } from "obsidian";
 import type { MemoAttachment, ObsidianMemosSettings } from "../types";
 import { errorMessage, formatMemoBasename, normalizeMemoFolder } from "../utils";
 import type { MemoRepository } from "./MemoRepository";
 import { pickUploadFiles, type MobileUploadSource } from "./UploadPicker";
-import { exportBinaryFile } from "./FileExport";
+import { exportBinaryFile, saveMediaToGallery, shareBinaryFile } from "./FileExport";
 
 interface FastNoteSyncSettingsLike {
   api?: string;
@@ -208,7 +208,10 @@ export class AttachmentService {
       if (isImage) {
         const cloudUrl = this.getFastNoteSyncFileUrl(attachment.path, false);
         if (cloudUrl) {
-          this.previewImage(cloudUrl, attachment.name);
+          this.previewImage(cloudUrl, attachment.name, {
+            onSaveToGallery: () => void this.saveAttachmentToGallery(attachment),
+            onShare: () => void this.shareAttachment(attachment),
+          });
           return;
         }
       }
@@ -216,7 +219,10 @@ export class AttachmentService {
       return;
     }
     if (isImage) {
-      this.previewImage(this.app.vault.getResourcePath(file), attachment.name);
+      this.previewImage(this.app.vault.getResourcePath(file), attachment.name, {
+        onSaveToGallery: () => void this.saveAttachmentToGallery(attachment),
+        onShare: () => void this.shareAttachment(attachment),
+      });
       return;
     }
     try {
@@ -228,11 +234,29 @@ export class AttachmentService {
     }
   }
 
-  public previewImage(url: string, name: string): void {
+  public previewImage(
+    url: string,
+    name: string,
+    mobileActions?: { onSaveToGallery?: () => void; onShare?: () => void },
+  ): void {
     const modal = new Modal(this.app);
     modal.setTitle(name);
     modal.modalEl.addClass("obsidian-memos-image-preview");
-    modal.contentEl.createEl("img", { attr: { src: url, alt: name } });
+    const img = modal.contentEl.createEl("img", { attr: { src: url, alt: name } });
+    if (img && Platform?.isMobile && mobileActions && (mobileActions.onSaveToGallery || mobileActions.onShare)) {
+      img.addEventListener("contextmenu", (event: MouseEvent) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const menu = new Menu();
+        if (mobileActions.onSaveToGallery) {
+          menu.addItem((entry) => entry.setTitle("保存到相册").setIcon("image-down").onClick(mobileActions.onSaveToGallery!));
+        }
+        if (mobileActions.onShare) {
+          menu.addItem((entry) => entry.setTitle("转发").setIcon("share-2").onClick(mobileActions.onShare!));
+        }
+        menu.showAtMouseEvent(event);
+      });
+    }
     modal.open();
   }
 
@@ -242,17 +266,29 @@ export class AttachmentService {
     return this.getFastNoteSyncFileUrl(attachment.path, true);
   }
 
+  private async loadValidatedAttachmentData(attachment: MemoAttachment): Promise<ArrayBuffer | undefined> {
+    const data = await this.readAttachmentBinary(attachment);
+    if (!data) {
+      new Notice(`附件尚未同步到本地：${attachment.name}（若使用 Fast Note Sync，请检查附件是否超过同步大小限制或仍在同步）`);
+      return undefined;
+    }
+    if (attachment.managed && attachment.size !== undefined && attachment.size > 0 && data.byteLength === 0) {
+      throw new Error("附件尚未同步完成（本地文件为空），请等待同步完成或重新上传原文件");
+    }
+    return data;
+  }
+
+  private async loadValidatedExternalData(file: File): Promise<ArrayBuffer> {
+    const data = await file.arrayBuffer();
+    if (data.byteLength !== file.size) throw new Error("附件读取不完整，请重新选择原文件");
+    return data;
+  }
+
   public async downloadAttachment(attachment: MemoAttachment): Promise<void> {
     try {
-      const data = await this.readAttachmentBinary(attachment);
-      if (!data) {
-        new Notice(`附件尚未同步到本地：${attachment.name}（若使用 Fast Note Sync，请检查附件是否超过同步大小限制或仍在同步）`);
-        return;
-      }
-      if (attachment.managed && attachment.size !== undefined && attachment.size > 0 && data.byteLength === 0) {
-        throw new Error("附件尚未同步完成（本地文件为空），请等待同步完成或重新上传原文件");
-      }
-      await exportBinaryFile(this.app, data, attachment.name, attachment.mime);
+      const data = await this.loadValidatedAttachmentData(attachment);
+      if (!data) return;
+      await exportBinaryFile(this.app, data, attachment.name, attachment.mime || inferMime(attachment.name));
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") return;
       new Notice(`下载失败：${errorMessage(error)}`);
@@ -261,12 +297,53 @@ export class AttachmentService {
 
   public async downloadExternalFile(file: File): Promise<void> {
     try {
-      const data = await file.arrayBuffer();
-      if (data.byteLength !== file.size) throw new Error("附件读取不完整，请重新选择原文件");
+      const data = await this.loadValidatedExternalData(file);
       await exportBinaryFile(this.app, data, file.name, file.type || inferMime(file.name));
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") return;
       new Notice(`下载失败：${errorMessage(error)}`);
+    }
+  }
+
+  public async saveAttachmentToGallery(attachment: MemoAttachment): Promise<void> {
+    try {
+      const data = await this.loadValidatedAttachmentData(attachment);
+      if (!data) return;
+      await saveMediaToGallery(this.app, data, attachment.name, attachment.mime || inferMime(attachment.name));
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") return;
+      new Notice(`保存到相册失败：${errorMessage(error)}`);
+    }
+  }
+
+  public async saveExternalFileToGallery(file: File): Promise<void> {
+    try {
+      const data = await this.loadValidatedExternalData(file);
+      await saveMediaToGallery(this.app, data, file.name, file.type || inferMime(file.name));
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") return;
+      new Notice(`保存到相册失败：${errorMessage(error)}`);
+    }
+  }
+
+  public async shareAttachment(attachment: MemoAttachment): Promise<void> {
+    try {
+      const data = await this.loadValidatedAttachmentData(attachment);
+      if (!data) return;
+      await shareBinaryFile(this.app, data, attachment.name, attachment.mime || inferMime(attachment.name), "转发");
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") return;
+      new Notice(`转发失败：${errorMessage(error)}`);
+    }
+  }
+
+  public async shareExternalFile(file: File): Promise<void> {
+    try {
+      const data = await this.loadValidatedExternalData(file);
+      await shareBinaryFile(this.app, data, file.name, file.type || inferMime(file.name), "转发");
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") return;
+      new Notice(`转发失败：${errorMessage(error)}`);
     }
   }
 
@@ -366,6 +443,11 @@ function sanitizeFilename(name: string): string {
     result += character;
   }
   return (result || "attachment") + ext;
+}
+
+export function isMediaAttachment(name: string, mime?: string): boolean {
+  const effectiveMime = (mime && mime !== "application/octet-stream" ? mime : inferMime(name)).toLowerCase();
+  return effectiveMime.startsWith("image/") || effectiveMime.startsWith("video/");
 }
 
 export function isWordDocument(name: string, mime: string): boolean {

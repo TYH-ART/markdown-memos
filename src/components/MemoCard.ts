@@ -383,6 +383,7 @@ export class MemoCard {
 
   private renderEditorMirror(container: HTMLElement, text: string): void {
     container.empty();
+    if (this.options.isMobileLayout?.()) return;
     this.renderTextWithTags(container, text || " ");
   }
 

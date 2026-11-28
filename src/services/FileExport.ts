@@ -5,8 +5,13 @@ import { getDesktopDialog } from "./DesktopDialog";
 interface MobileFilePlugins {
   Filesystem?: {
     writeFile(options: { path: string; directory: string; data: string; recursive: boolean }): Promise<{ uri: string }>;
+    stat?(options: { path: string; directory: string }): Promise<unknown>;
   };
   Share?: { share(options: { title: string; url: string; dialogTitle: string }): Promise<unknown> };
+  Media?: {
+    savePhoto?(options: { path: string; albumIdentifier?: string }): Promise<unknown>;
+    saveVideo?(options: { path: string; albumIdentifier?: string }): Promise<unknown>;
+  };
 }
 
 // A desktop path may be meaningless on another device sharing the same vault.
@@ -167,24 +172,197 @@ export async function exportBinaryFile(app: App, data: ArrayBuffer, name: string
   }
 
   if (file) {
-    // Reading the vault can consume iOS's transient user activation. A fresh
-    // tap after preparation lets the native share sheet open reliably.
-    await new Promise<void>((resolve, reject) => {
-      const modal = new Modal(app);
-      modal.setTitle("保存附件");
-      modal.contentEl.createEl("p", { text: name });
-      const button = modal.contentEl.createEl("button", { text: "选择保存位置", cls: "mod-cta" });
-      modal.onClose = () => resolve();
-      button.addEventListener("click", () => {
-        void navigator.share({ files: [file] }).then(() => modal.close(), (error: unknown) => {
-          if (error instanceof Error && error.name === "AbortError") return;
-          reject(error instanceof Error ? error : new Error(String(error)));
-          modal.close();
-        });
-      });
-      modal.open();
-    });
+    await triggerWebShareModal(app, file, "保存附件", "选择保存位置");
     return;
   }
 
+}
+
+function getMobileFilePlugins(): MobileFilePlugins | undefined {
+  return (window as Window & { Capacitor?: { Plugins?: MobileFilePlugins } }).Capacitor?.Plugins;
+}
+
+function isAndroidDevice(): boolean {
+  if (Platform?.isAndroidApp) return true;
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  return /android/i.test(ua);
+}
+
+function isShareCanceled(error: unknown): boolean {
+  return error instanceof Error && (error.name === "AbortError" || /cancel/i.test(error.message));
+}
+
+function extensionForMime(mime: string): string {
+  const normalized = mime.split(";")[0]?.trim().toLowerCase() ?? "";
+  const map: Record<string, string> = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/gif": ".gif",
+    "image/webp": ".webp",
+    "image/heic": ".heic",
+    "image/heif": ".heif",
+    "image/bmp": ".bmp",
+    "image/avif": ".avif",
+    "image/svg+xml": ".svg",
+    "video/mp4": ".mp4",
+    "video/quicktime": ".mov",
+    "video/webm": ".webm",
+    "video/x-matroska": ".mkv",
+    "video/x-msvideo": ".avi",
+    "audio/mpeg": ".mp3",
+    "audio/mp4": ".m4a",
+    "audio/wav": ".wav",
+    "audio/ogg": ".ogg",
+    "application/pdf": ".pdf",
+    "application/zip": ".zip",
+  };
+  return map[normalized] ?? "";
+}
+
+function ensureSafeFilename(rawName: string, mime: string): string {
+  const cleaned = rawName.replace(/[\\/:*?"<>|]/g, "-").replace(/^[.]+$|[. ]+$/g, "") || "attachment";
+  const dot = cleaned.lastIndexOf(".");
+  if (dot > 0 && dot < cleaned.length - 1) {
+    return cleaned.slice(0, dot) + cleaned.slice(dot).toLowerCase();
+  }
+  return cleaned + extensionForMime(mime);
+}
+
+function cacheShareFilename(safeName: string, mime: string): string {
+  const isMedia = mime.startsWith("image/") || mime.startsWith("video/");
+  const dot = safeName.lastIndexOf(".");
+  const ext = dot > 0 ? safeName.slice(dot).toLowerCase() : extensionForMime(mime);
+  // Android's MimeTypeMap.getFileExtensionFromUrl fails on spaces or non-ASCII
+  // filenames and falls back to */*, which hides social targets like Douyin/WeChat.
+  if (isMedia && !/^[a-zA-Z0-9._-]+$/.test(safeName)) {
+    return `media-${Date.now()}${ext}`;
+  }
+  return safeName.replace(/\s+/g, "_");
+}
+
+async function writeCacheFile(plugins: MobileFilePlugins, data: ArrayBuffer, filename: string): Promise<string> {
+  const result = await plugins.Filesystem!.writeFile({
+    path: `markdown-memos-exports/${Date.now()}-${Math.random().toString(36).slice(2)}/${filename}`,
+    directory: "CACHE",
+    data: arrayBufferToBase64(data),
+    recursive: true,
+  });
+  return result.uri;
+}
+
+async function triggerWebShareModal(app: App, file: File, title: string, buttonLabel: string): Promise<void> {
+  // Reading the vault can consume iOS's transient user activation. A fresh
+  // tap after preparation lets the native share sheet open reliably.
+  await new Promise<void>((resolve, reject) => {
+    const modal = new Modal(app);
+    modal.setTitle(title);
+    modal.contentEl.createEl("p", { text: file.name });
+    const button = modal.contentEl.createEl("button", { text: buttonLabel, cls: "mod-cta" });
+    modal.onClose = () => resolve();
+    button.addEventListener("click", () => {
+      void navigator.share({ files: [file], title: file.name }).then(() => modal.close(), (error: unknown) => {
+        if (isShareCanceled(error)) {
+          modal.close();
+          return;
+        }
+        reject(error instanceof Error ? error : new Error(String(error)));
+        modal.close();
+      });
+    });
+    modal.open();
+  });
+}
+
+export async function shareBinaryFile(
+  app: App,
+  data: ArrayBuffer,
+  name: string,
+  mime: string,
+  dialogTitle = "转发",
+): Promise<void> {
+  const safeName = ensureSafeFilename(name, mime);
+  const plugins = getMobileFilePlugins();
+  if (plugins?.Filesystem && plugins.Share) {
+    const cacheName = cacheShareFilename(safeName, mime);
+    const uri = await writeCacheFile(plugins, data, cacheName);
+    try {
+      await plugins.Share.share({ title: safeName, url: uri, dialogTitle });
+    } catch (error) {
+      if (isShareCanceled(error)) return;
+      throw error;
+    }
+    return;
+  }
+
+  const file = new File([data], safeName, { type: mime || "application/octet-stream" });
+  if (typeof navigator !== "undefined" && typeof navigator.share === "function" && (navigator.canShare?.({ files: [file] }) ?? true)) {
+    try {
+      await navigator.share({ files: [file], title: safeName });
+      return;
+    } catch (error) {
+      if (isShareCanceled(error)) return;
+      if (error instanceof Error && error.name === "NotAllowedError") {
+        await triggerWebShareModal(app, file, dialogTitle, dialogTitle);
+        return;
+      }
+      throw error;
+    }
+  }
+  throw new Error("当前设备不支持系统转发");
+}
+
+async function uniqueExternalPath(plugins: MobileFilePlugins, folder: string, filename: string): Promise<string> {
+  const dot = filename.lastIndexOf(".");
+  const stem = dot > 0 ? filename.slice(0, dot) : filename;
+  const ext = dot > 0 ? filename.slice(dot) : "";
+  if (typeof plugins.Filesystem?.stat !== "function") {
+    return `${folder}/${stem}-${Date.now()}${ext}`;
+  }
+  for (let index = 0; index < 1000; index += 1) {
+    const candidate = `${folder}/${index === 0 ? filename : `${stem} (${index})${ext}`}`;
+    try {
+      await plugins.Filesystem.stat({ path: candidate, directory: "EXTERNAL_STORAGE" });
+    } catch {
+      return candidate;
+    }
+  }
+  return `${folder}/${stem}-${Date.now()}${ext}`;
+}
+
+export async function saveMediaToGallery(app: App, data: ArrayBuffer, name: string, mime: string): Promise<void> {
+  const safeName = ensureSafeFilename(name, mime);
+  const isVideo = mime.startsWith("video/");
+  const plugins = getMobileFilePlugins();
+
+  if (plugins?.Filesystem && plugins.Media) {
+    const saveFn = isVideo ? plugins.Media.saveVideo : plugins.Media.savePhoto;
+    if (typeof saveFn === "function") {
+      try {
+        const uri = await writeCacheFile(plugins, data, cacheShareFilename(safeName, mime));
+        await saveFn({ path: uri });
+        new Notice("已保存到相册");
+        return;
+      } catch {
+        // Fall through to Android public DCIM write or native share sheet.
+      }
+    }
+  }
+
+  if (isAndroidDevice() && plugins?.Filesystem) {
+    try {
+      const destPath = await uniqueExternalPath(plugins, "DCIM/MarkdownMemos", safeName);
+      await plugins.Filesystem.writeFile({
+        path: destPath,
+        directory: "EXTERNAL_STORAGE",
+        data: arrayBufferToBase64(data),
+        recursive: true,
+      });
+      new Notice(`已保存到相册：${destPath}`);
+      return;
+    } catch {
+      // If external storage is unavailable, fall back to the native system sheet.
+    }
+  }
+
+  await shareBinaryFile(app, data, safeName, mime, "保存到相册");
 }

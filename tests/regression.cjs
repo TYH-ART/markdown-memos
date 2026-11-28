@@ -525,20 +525,38 @@ test('Title overflow preserves Unicode and moves into the body', () => {
   assert.equal(Buffer.byteLength(title.value), 252);
   assert.equal(body.value, '中😀\n正文');
 });
-test('Desktop whole-card menu distinguishes body-only from title and body', async () => {
+test('Desktop whole-card menu copies selection, body-only text, and full content with title', async () => {
   const entries = [], copied = [];
   class Menu {
     addItem(fn) {
-      const item = { setTitle(t) { this.title=t; return this; }, setIcon() { return this; }, setDisabled() { return this; }, onClick(fn) { this.click=fn; } };
-      fn(item); entries.push(item);
+      const item = {
+        setTitle(t) { this.title = t; return this; },
+        setIcon() { return this; },
+        setDisabled(v) { this.disabled = v; return this; },
+        onClick(fn) { this.click = fn; return this; },
+      };
+      fn(item);
+      entries.push(item);
     }
     showAtMouseEvent() {}
   }
-  const { openReadingCopyMenu } = load('src/components/TextEditingMenu.ts', { obsidian: { Menu }, navigator: { clipboard: { writeText: async t => copied.push(t) } } });
-  openReadingCopyMenu({}, new Event('contextmenu', { cancelable: true }), '标题\n\n正文');
-  assert.deepEqual(entries.map(e => e.title), ['复制', '复制所有']);
-  for(const entry of entries) await entry.click();
-  assert.deepEqual(copied, ['正文', '标题\n正文']);
+  const { openReadingCopyMenu } = load('src/components/TextEditingMenu.ts', {
+    obsidian: { Menu },
+    navigator: { clipboard: { writeText: async t => copied.push(t) } },
+  });
+  const node = {};
+  const selection = { isCollapsed: false, anchorNode: node, focusNode: node, toString: () => '选中片段' };
+  const container = { ownerDocument: { getSelection: () => selection }, contains: n => n === node };
+  openReadingCopyMenu(container, new Event('contextmenu', { cancelable: true }), '标题\n\n正文内容');
+  assert.deepEqual(entries.map(e => e.title), ['复制', '复制文本', '复制所有']);
+  assert.deepEqual(entries.map(e => e.disabled), [false, false, false]);
+  for (const entry of entries) await entry.click();
+  assert.deepEqual(copied, ['选中片段', '正文内容', '标题\n正文内容']);
+
+  entries.length = 0;
+  openReadingCopyMenu({}, new Event('contextmenu', { cancelable: true }), '标题\n\n正文内容');
+  assert.deepEqual(entries.map(e => e.title), ['复制', '复制文本', '复制所有']);
+  assert.deepEqual(entries.map(e => e.disabled), [true, false, false]);
 });
 
 test('Mobile line spacing selects nearby text, while distant card padding remains blank', () => {
@@ -1018,4 +1036,79 @@ test('Trashed memos from deleted notebooks do not recreate placeholder synced no
   ]);
   assert.equal(changed, true);
   assert.deepEqual(plugin.settings.memoNotebooks.map(b => b.id), ['default', 'private', 'active-synced-book']);
+});
+
+test('Mobile attachment long-press menu exposes Save to Gallery and Share for media and Share for files', () => {
+  const menus = [];
+  class Menu {
+    constructor() { this.items = []; menus.push(this.items); }
+    addItem(fn) {
+      const entry = {
+        setTitle(title) { this.title = title; return this; },
+        setIcon(icon) { this.icon = icon; return this; },
+        onClick(cb) { this.cb = cb; return this; },
+      };
+      fn(entry);
+      this.items.push(entry);
+    }
+    showAtMouseEvent() {}
+  }
+  const { openAttachmentContextMenu } = load('src/components/MemoAttachmentList.ts', {
+    obsidian: { Menu, Platform: { isMobile: true } },
+  });
+  const noop = () => {};
+  openAttachmentContextMenu({}, { isMobile: true, isMedia: true, onSaveToGallery: noop, onShare: noop, onDownload: noop, onRemove: noop });
+  openAttachmentContextMenu({}, { isMobile: true, isMedia: false, onSaveToGallery: noop, onShare: noop, onDownload: noop, onRemove: noop });
+  openAttachmentContextMenu({}, { isMobile: false, isMedia: true, onSaveToGallery: noop, onShare: noop, onDownload: noop, onRemove: noop });
+  assert.deepEqual(menus[0].map(i => i.title), ['保存到相册', '转发', '下载', '删除']);
+  assert.deepEqual(menus[1].map(i => i.title), ['转发', '下载', '删除']);
+  assert.deepEqual(menus[2].map(i => i.title), ['下载', '删除']);
+});
+
+test('Mobile gallery save writes Android DCIM without overwriting and share normalizes media filenames for MIME detection', async () => {
+  const writes = [];
+  const shares = [];
+  const notices = [];
+  const existing = new Set(['DCIM/MarkdownMemos/照片.jpg']);
+  const plugins = {
+    Filesystem: {
+      stat: async ({ path: target }) => {
+        if (!existing.has(target)) throw new Error('missing');
+        return { type: 'file' };
+      },
+      writeFile: async (opts) => {
+        writes.push(opts);
+        return { uri: `file:///cache/${opts.path.split('/').pop()}` };
+      },
+    },
+    Share: {
+      share: async (opts) => { shares.push(opts); },
+    },
+  };
+  const { saveMediaToGallery, shareBinaryFile } = load('src/services/FileExport.ts', {
+    obsidian: {
+      Platform: { isDesktop: false, isAndroidApp: true },
+      Notice: class { constructor(msg) { notices.push(msg); } },
+      arrayBufferToBase64: (data) => Buffer.from(data).toString('base64'),
+    },
+    window: { Capacitor: { Plugins: plugins } },
+  });
+  const bytes = Uint8Array.from([255, 216, 255, 224]).buffer;
+  await saveMediaToGallery({}, bytes, '照片.JPG', 'image/jpeg');
+  assert.equal(writes[0].directory, 'EXTERNAL_STORAGE');
+  assert.equal(writes[0].path, 'DCIM/MarkdownMemos/照片 (1).jpg');
+  assert.match(notices[0], /已保存到相册/);
+
+  await shareBinaryFile({}, bytes, '微信图片 1.JPG', 'image/jpeg');
+  assert.equal(writes[1].directory, 'CACHE');
+  assert.match(writes[1].path, /\/media-\d+\.jpg$/);
+  assert.equal(shares[0].dialogTitle, '转发');
+  assert.match(shares[0].url, /\.jpg$/);
+});
+
+test('Mobile CSS fixes collapsed composer height and disables transparent mirror overlay for accurate IME cursor', async () => {
+  const css = await readFile(path.join(__dirname, '..', 'styles.css'), 'utf8');
+  assert.match(css, /\.obsidian-memos-view\.is-mobile \.obsidian-memos-composer__mirror[\s\S]*?display:\s*none/);
+  assert.match(css, /\.obsidian-memos-view\.is-mobile textarea\.obsidian-memos-composer__input[\s\S]*?height:\s*70px;[\s\S]*?min-height:\s*70px;/);
+  assert.match(css, /\.obsidian-memos-view\.is-mobile \.obsidian-memos-composer\.is-mobile-expanded textarea\.obsidian-memos-composer__input[\s\S]*?height:\s*104px;[\s\S]*?min-height:\s*104px;/);
 });

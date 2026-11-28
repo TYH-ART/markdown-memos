@@ -795,23 +795,176 @@ async function exportBinaryFile(app, data, name, mime) {
     return;
   }
   if (file) {
-    await new Promise((resolve, reject) => {
-      const modal = new import_obsidian5.Modal(app);
-      modal.setTitle("\u4FDD\u5B58\u9644\u4EF6");
-      modal.contentEl.createEl("p", { text: name });
-      const button = modal.contentEl.createEl("button", { text: "\u9009\u62E9\u4FDD\u5B58\u4F4D\u7F6E", cls: "mod-cta" });
-      modal.onClose = () => resolve();
-      button.addEventListener("click", () => {
-        void navigator.share({ files: [file] }).then(() => modal.close(), (error) => {
-          if (error instanceof Error && error.name === "AbortError") return;
-          reject(error instanceof Error ? error : new Error(String(error)));
-          modal.close();
-        });
-      });
-      modal.open();
-    });
+    await triggerWebShareModal(app, file, "\u4FDD\u5B58\u9644\u4EF6", "\u9009\u62E9\u4FDD\u5B58\u4F4D\u7F6E");
     return;
   }
+}
+function getMobileFilePlugins() {
+  var _a;
+  return (_a = window.Capacitor) == null ? void 0 : _a.Plugins;
+}
+function isAndroidDevice() {
+  var _a;
+  if ((_a = import_obsidian5.Platform) == null ? void 0 : _a.isAndroidApp) return true;
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  return /android/i.test(ua);
+}
+function isShareCanceled(error) {
+  return error instanceof Error && (error.name === "AbortError" || /cancel/i.test(error.message));
+}
+function extensionForMime(mime) {
+  var _a, _b, _c;
+  const normalized = (_b = (_a = mime.split(";")[0]) == null ? void 0 : _a.trim().toLowerCase()) != null ? _b : "";
+  const map = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/gif": ".gif",
+    "image/webp": ".webp",
+    "image/heic": ".heic",
+    "image/heif": ".heif",
+    "image/bmp": ".bmp",
+    "image/avif": ".avif",
+    "image/svg+xml": ".svg",
+    "video/mp4": ".mp4",
+    "video/quicktime": ".mov",
+    "video/webm": ".webm",
+    "video/x-matroska": ".mkv",
+    "video/x-msvideo": ".avi",
+    "audio/mpeg": ".mp3",
+    "audio/mp4": ".m4a",
+    "audio/wav": ".wav",
+    "audio/ogg": ".ogg",
+    "application/pdf": ".pdf",
+    "application/zip": ".zip"
+  };
+  return (_c = map[normalized]) != null ? _c : "";
+}
+function ensureSafeFilename(rawName, mime) {
+  const cleaned = rawName.replace(/[\\/:*?"<>|]/g, "-").replace(/^[.]+$|[. ]+$/g, "") || "attachment";
+  const dot = cleaned.lastIndexOf(".");
+  if (dot > 0 && dot < cleaned.length - 1) {
+    return cleaned.slice(0, dot) + cleaned.slice(dot).toLowerCase();
+  }
+  return cleaned + extensionForMime(mime);
+}
+function cacheShareFilename(safeName, mime) {
+  const isMedia = mime.startsWith("image/") || mime.startsWith("video/");
+  const dot = safeName.lastIndexOf(".");
+  const ext = dot > 0 ? safeName.slice(dot).toLowerCase() : extensionForMime(mime);
+  if (isMedia && !/^[a-zA-Z0-9._-]+$/.test(safeName)) {
+    return `media-${Date.now()}${ext}`;
+  }
+  return safeName.replace(/\s+/g, "_");
+}
+async function writeCacheFile(plugins, data, filename) {
+  const result = await plugins.Filesystem.writeFile({
+    path: `markdown-memos-exports/${Date.now()}-${Math.random().toString(36).slice(2)}/${filename}`,
+    directory: "CACHE",
+    data: (0, import_obsidian5.arrayBufferToBase64)(data),
+    recursive: true
+  });
+  return result.uri;
+}
+async function triggerWebShareModal(app, file, title, buttonLabel) {
+  await new Promise((resolve, reject) => {
+    const modal = new import_obsidian5.Modal(app);
+    modal.setTitle(title);
+    modal.contentEl.createEl("p", { text: file.name });
+    const button = modal.contentEl.createEl("button", { text: buttonLabel, cls: "mod-cta" });
+    modal.onClose = () => resolve();
+    button.addEventListener("click", () => {
+      void navigator.share({ files: [file], title: file.name }).then(() => modal.close(), (error) => {
+        if (isShareCanceled(error)) {
+          modal.close();
+          return;
+        }
+        reject(error instanceof Error ? error : new Error(String(error)));
+        modal.close();
+      });
+    });
+    modal.open();
+  });
+}
+async function shareBinaryFile(app, data, name, mime, dialogTitle = "\u8F6C\u53D1") {
+  var _a, _b;
+  const safeName = ensureSafeFilename(name, mime);
+  const plugins = getMobileFilePlugins();
+  if ((plugins == null ? void 0 : plugins.Filesystem) && plugins.Share) {
+    const cacheName = cacheShareFilename(safeName, mime);
+    const uri = await writeCacheFile(plugins, data, cacheName);
+    try {
+      await plugins.Share.share({ title: safeName, url: uri, dialogTitle });
+    } catch (error) {
+      if (isShareCanceled(error)) return;
+      throw error;
+    }
+    return;
+  }
+  const file = new File([data], safeName, { type: mime || "application/octet-stream" });
+  if (typeof navigator !== "undefined" && typeof navigator.share === "function" && ((_b = (_a = navigator.canShare) == null ? void 0 : _a.call(navigator, { files: [file] })) != null ? _b : true)) {
+    try {
+      await navigator.share({ files: [file], title: safeName });
+      return;
+    } catch (error) {
+      if (isShareCanceled(error)) return;
+      if (error instanceof Error && error.name === "NotAllowedError") {
+        await triggerWebShareModal(app, file, dialogTitle, dialogTitle);
+        return;
+      }
+      throw error;
+    }
+  }
+  throw new Error("\u5F53\u524D\u8BBE\u5907\u4E0D\u652F\u6301\u7CFB\u7EDF\u8F6C\u53D1");
+}
+async function uniqueExternalPath(plugins, folder, filename) {
+  var _a;
+  const dot = filename.lastIndexOf(".");
+  const stem = dot > 0 ? filename.slice(0, dot) : filename;
+  const ext = dot > 0 ? filename.slice(dot) : "";
+  if (typeof ((_a = plugins.Filesystem) == null ? void 0 : _a.stat) !== "function") {
+    return `${folder}/${stem}-${Date.now()}${ext}`;
+  }
+  for (let index = 0; index < 1e3; index += 1) {
+    const candidate = `${folder}/${index === 0 ? filename : `${stem} (${index})${ext}`}`;
+    try {
+      await plugins.Filesystem.stat({ path: candidate, directory: "EXTERNAL_STORAGE" });
+    } catch (e) {
+      return candidate;
+    }
+  }
+  return `${folder}/${stem}-${Date.now()}${ext}`;
+}
+async function saveMediaToGallery(app, data, name, mime) {
+  const safeName = ensureSafeFilename(name, mime);
+  const isVideo = mime.startsWith("video/");
+  const plugins = getMobileFilePlugins();
+  if ((plugins == null ? void 0 : plugins.Filesystem) && plugins.Media) {
+    const saveFn = isVideo ? plugins.Media.saveVideo : plugins.Media.savePhoto;
+    if (typeof saveFn === "function") {
+      try {
+        const uri = await writeCacheFile(plugins, data, cacheShareFilename(safeName, mime));
+        await saveFn({ path: uri });
+        new import_obsidian5.Notice("\u5DF2\u4FDD\u5B58\u5230\u76F8\u518C");
+        return;
+      } catch (e) {
+      }
+    }
+  }
+  if (isAndroidDevice() && (plugins == null ? void 0 : plugins.Filesystem)) {
+    try {
+      const destPath = await uniqueExternalPath(plugins, "DCIM/MarkdownMemos", safeName);
+      await plugins.Filesystem.writeFile({
+        path: destPath,
+        directory: "EXTERNAL_STORAGE",
+        data: (0, import_obsidian5.arrayBufferToBase64)(data),
+        recursive: true
+      });
+      new import_obsidian5.Notice(`\u5DF2\u4FDD\u5B58\u5230\u76F8\u518C\uFF1A${destPath}`);
+      return;
+    } catch (e) {
+    }
+  }
+  await shareBinaryFile(app, data, safeName, mime, "\u4FDD\u5B58\u5230\u76F8\u518C");
 }
 
 // src/services/AttachmentService.ts
@@ -985,7 +1138,10 @@ var AttachmentService = class {
       if (isImage) {
         const cloudUrl = this.getFastNoteSyncFileUrl(attachment.path, false);
         if (cloudUrl) {
-          this.previewImage(cloudUrl, attachment.name);
+          this.previewImage(cloudUrl, attachment.name, {
+            onSaveToGallery: () => void this.saveAttachmentToGallery(attachment),
+            onShare: () => void this.shareAttachment(attachment)
+          });
           return;
         }
       }
@@ -993,7 +1149,10 @@ var AttachmentService = class {
       return;
     }
     if (isImage) {
-      this.previewImage(this.app.vault.getResourcePath(file), attachment.name);
+      this.previewImage(this.app.vault.getResourcePath(file), attachment.name, {
+        onSaveToGallery: () => void this.saveAttachmentToGallery(attachment),
+        onShare: () => void this.shareAttachment(attachment)
+      });
       return;
     }
     try {
@@ -1004,11 +1163,26 @@ var AttachmentService = class {
       new import_obsidian6.Notice(`\u6253\u5F00\u5931\u8D25\uFF1A${errorMessage(error)}`);
     }
   }
-  previewImage(url, name) {
+  previewImage(url, name, mobileActions) {
+    var _a;
     const modal = new import_obsidian6.Modal(this.app);
     modal.setTitle(name);
     modal.modalEl.addClass("obsidian-memos-image-preview");
-    modal.contentEl.createEl("img", { attr: { src: url, alt: name } });
+    const img = modal.contentEl.createEl("img", { attr: { src: url, alt: name } });
+    if (img && ((_a = import_obsidian6.Platform) == null ? void 0 : _a.isMobile) && mobileActions && (mobileActions.onSaveToGallery || mobileActions.onShare)) {
+      img.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const menu = new import_obsidian6.Menu();
+        if (mobileActions.onSaveToGallery) {
+          menu.addItem((entry) => entry.setTitle("\u4FDD\u5B58\u5230\u76F8\u518C").setIcon("image-down").onClick(mobileActions.onSaveToGallery));
+        }
+        if (mobileActions.onShare) {
+          menu.addItem((entry) => entry.setTitle("\u8F6C\u53D1").setIcon("share-2").onClick(mobileActions.onShare));
+        }
+        menu.showAtMouseEvent(event);
+      });
+    }
     modal.open();
   }
   getResourceUrl(attachment) {
@@ -1016,17 +1190,27 @@ var AttachmentService = class {
     if (file) return this.app.vault.getResourcePath(file);
     return this.getFastNoteSyncFileUrl(attachment.path, true);
   }
+  async loadValidatedAttachmentData(attachment) {
+    const data = await this.readAttachmentBinary(attachment);
+    if (!data) {
+      new import_obsidian6.Notice(`\u9644\u4EF6\u5C1A\u672A\u540C\u6B65\u5230\u672C\u5730\uFF1A${attachment.name}\uFF08\u82E5\u4F7F\u7528 Fast Note Sync\uFF0C\u8BF7\u68C0\u67E5\u9644\u4EF6\u662F\u5426\u8D85\u8FC7\u540C\u6B65\u5927\u5C0F\u9650\u5236\u6216\u4ECD\u5728\u540C\u6B65\uFF09`);
+      return void 0;
+    }
+    if (attachment.managed && attachment.size !== void 0 && attachment.size > 0 && data.byteLength === 0) {
+      throw new Error("\u9644\u4EF6\u5C1A\u672A\u540C\u6B65\u5B8C\u6210\uFF08\u672C\u5730\u6587\u4EF6\u4E3A\u7A7A\uFF09\uFF0C\u8BF7\u7B49\u5F85\u540C\u6B65\u5B8C\u6210\u6216\u91CD\u65B0\u4E0A\u4F20\u539F\u6587\u4EF6");
+    }
+    return data;
+  }
+  async loadValidatedExternalData(file) {
+    const data = await file.arrayBuffer();
+    if (data.byteLength !== file.size) throw new Error("\u9644\u4EF6\u8BFB\u53D6\u4E0D\u5B8C\u6574\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9\u539F\u6587\u4EF6");
+    return data;
+  }
   async downloadAttachment(attachment) {
     try {
-      const data = await this.readAttachmentBinary(attachment);
-      if (!data) {
-        new import_obsidian6.Notice(`\u9644\u4EF6\u5C1A\u672A\u540C\u6B65\u5230\u672C\u5730\uFF1A${attachment.name}\uFF08\u82E5\u4F7F\u7528 Fast Note Sync\uFF0C\u8BF7\u68C0\u67E5\u9644\u4EF6\u662F\u5426\u8D85\u8FC7\u540C\u6B65\u5927\u5C0F\u9650\u5236\u6216\u4ECD\u5728\u540C\u6B65\uFF09`);
-        return;
-      }
-      if (attachment.managed && attachment.size !== void 0 && attachment.size > 0 && data.byteLength === 0) {
-        throw new Error("\u9644\u4EF6\u5C1A\u672A\u540C\u6B65\u5B8C\u6210\uFF08\u672C\u5730\u6587\u4EF6\u4E3A\u7A7A\uFF09\uFF0C\u8BF7\u7B49\u5F85\u540C\u6B65\u5B8C\u6210\u6216\u91CD\u65B0\u4E0A\u4F20\u539F\u6587\u4EF6");
-      }
-      await exportBinaryFile(this.app, data, attachment.name, attachment.mime);
+      const data = await this.loadValidatedAttachmentData(attachment);
+      if (!data) return;
+      await exportBinaryFile(this.app, data, attachment.name, attachment.mime || inferMime(attachment.name));
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") return;
       new import_obsidian6.Notice(`\u4E0B\u8F7D\u5931\u8D25\uFF1A${errorMessage(error)}`);
@@ -1034,12 +1218,49 @@ var AttachmentService = class {
   }
   async downloadExternalFile(file) {
     try {
-      const data = await file.arrayBuffer();
-      if (data.byteLength !== file.size) throw new Error("\u9644\u4EF6\u8BFB\u53D6\u4E0D\u5B8C\u6574\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9\u539F\u6587\u4EF6");
+      const data = await this.loadValidatedExternalData(file);
       await exportBinaryFile(this.app, data, file.name, file.type || inferMime(file.name));
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") return;
       new import_obsidian6.Notice(`\u4E0B\u8F7D\u5931\u8D25\uFF1A${errorMessage(error)}`);
+    }
+  }
+  async saveAttachmentToGallery(attachment) {
+    try {
+      const data = await this.loadValidatedAttachmentData(attachment);
+      if (!data) return;
+      await saveMediaToGallery(this.app, data, attachment.name, attachment.mime || inferMime(attachment.name));
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") return;
+      new import_obsidian6.Notice(`\u4FDD\u5B58\u5230\u76F8\u518C\u5931\u8D25\uFF1A${errorMessage(error)}`);
+    }
+  }
+  async saveExternalFileToGallery(file) {
+    try {
+      const data = await this.loadValidatedExternalData(file);
+      await saveMediaToGallery(this.app, data, file.name, file.type || inferMime(file.name));
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") return;
+      new import_obsidian6.Notice(`\u4FDD\u5B58\u5230\u76F8\u518C\u5931\u8D25\uFF1A${errorMessage(error)}`);
+    }
+  }
+  async shareAttachment(attachment) {
+    try {
+      const data = await this.loadValidatedAttachmentData(attachment);
+      if (!data) return;
+      await shareBinaryFile(this.app, data, attachment.name, attachment.mime || inferMime(attachment.name), "\u8F6C\u53D1");
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") return;
+      new import_obsidian6.Notice(`\u8F6C\u53D1\u5931\u8D25\uFF1A${errorMessage(error)}`);
+    }
+  }
+  async shareExternalFile(file) {
+    try {
+      const data = await this.loadValidatedExternalData(file);
+      await shareBinaryFile(this.app, data, file.name, file.type || inferMime(file.name), "\u8F6C\u53D1");
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") return;
+      new import_obsidian6.Notice(`\u8F6C\u53D1\u5931\u8D25\uFF1A${errorMessage(error)}`);
     }
   }
   async deleteManagedAttachment(attachment) {
@@ -1124,6 +1345,10 @@ function sanitizeFilename(name) {
     result += character;
   }
   return (result || "attachment") + ext;
+}
+function isMediaAttachment(name, mime) {
+  const effectiveMime = (mime && mime !== "application/octet-stream" ? mime : inferMime(name)).toLowerCase();
+  return effectiveMime.startsWith("image/") || effectiveMime.startsWith("video/");
 }
 function inferMime(filename) {
   var _a, _b, _c;
@@ -2081,7 +2306,7 @@ var MemoAttachmentList = class {
     }
   }
   renderAttachment(container, attachment) {
-    const isMedia = attachment.mime.startsWith("image/") || attachment.mime.startsWith("video/");
+    const isMedia = isMediaAttachment(attachment.name, attachment.mime);
     const item = container.createDiv({
       cls: `obsidian-memos-attachment${isMedia ? " is-media" : ""}`,
       attr: { role: "button", tabindex: "0", title: attachment.name }
@@ -2110,15 +2335,36 @@ var MemoAttachmentList = class {
       void this.attachmentService.openAttachment(attachment);
     });
     this.owner.registerDomEvent(item, "contextmenu", (event) => {
+      var _a;
       event.preventDefault();
       event.stopPropagation();
-      const menu = new import_obsidian10.Menu();
-      menu.addItem((entry) => entry.setTitle("\u4E0B\u8F7D").setIcon("download").onClick(() => void this.attachmentService.downloadAttachment(attachment)));
-      menu.addItem((entry) => entry.setTitle("\u5220\u9664").setIcon("trash-2").onClick(() => void this.onRemove(attachment)));
-      menu.showAtMouseEvent(event);
+      const isMobile = Boolean((_a = import_obsidian10.Platform) == null ? void 0 : _a.isMobile) || this.enableVideoThumbnails;
+      openAttachmentContextMenu(event, {
+        isMobile,
+        isMedia,
+        onSaveToGallery: () => void this.attachmentService.saveAttachmentToGallery(attachment),
+        onShare: () => void this.attachmentService.shareAttachment(attachment),
+        onDownload: () => void this.attachmentService.downloadAttachment(attachment),
+        onRemove: () => void this.onRemove(attachment)
+      });
     });
   }
 };
+function openAttachmentContextMenu(event, actions) {
+  const menu = new import_obsidian10.Menu();
+  if (actions.isMobile) {
+    if (actions.isMedia) {
+      menu.addItem((entry) => entry.setTitle("\u4FDD\u5B58\u5230\u76F8\u518C").setIcon("image-down").onClick(actions.onSaveToGallery));
+    }
+    menu.addItem((entry) => entry.setTitle("\u8F6C\u53D1").setIcon("share-2").onClick(actions.onShare));
+    menu.addItem((entry) => entry.setTitle("\u4E0B\u8F7D").setIcon("download").onClick(actions.onDownload));
+    menu.addItem((entry) => entry.setTitle("\u5220\u9664").setIcon("trash-2").onClick(actions.onRemove));
+  } else {
+    menu.addItem((entry) => entry.setTitle("\u4E0B\u8F7D").setIcon("download").onClick(actions.onDownload));
+    menu.addItem((entry) => entry.setTitle("\u5220\u9664").setIcon("trash-2").onClick(actions.onRemove));
+  }
+  menu.showAtMouseEvent(event);
+}
 function prepareVideoThumbnail(video) {
   const capture = () => {
     if (video.videoWidth <= 0 || video.videoHeight <= 0) return;
@@ -2257,23 +2503,32 @@ function readClipboardText(doc) {
   }
   return navigator.clipboard.readText();
 }
+function getSelectedTextInContainer(container) {
+  var _a, _b;
+  const selection = (_b = (_a = container.ownerDocument) == null ? void 0 : _a.getSelection) == null ? void 0 : _b.call(_a);
+  if (!selection || selection.isCollapsed) return "";
+  if (typeof container.contains === "function" && (!container.contains(selection.anchorNode) || !container.contains(selection.focusNode))) {
+    return "";
+  }
+  return selection.toString();
+}
 function openReadingCopyMenu(container, event, content) {
+  const selectedText = getSelectedTextInContainer(container);
   if (content !== void 0) {
     event.preventDefault();
     event.stopPropagation();
     const menu2 = new import_obsidian12.Menu();
-    addCopyItem(menu2, splitMemoContent(content).body, "\u590D\u5236", container.ownerDocument);
+    addCopyItem(menu2, selectedText, "\u590D\u5236", container.ownerDocument);
+    addCopyItem(menu2, splitMemoContent(content).body, "\u590D\u5236\u6587\u672C", container.ownerDocument);
     addCopyItem(menu2, memoClipboardText(content), "\u590D\u5236\u6240\u6709", container.ownerDocument);
     menu2.showAtMouseEvent(event);
     return true;
   }
-  const selection = container.ownerDocument.getSelection();
-  if (!selection || selection.isCollapsed || !container.contains(selection.anchorNode) || !container.contains(selection.focusNode)) return false;
-  const text = selection.toString();
+  if (!selectedText) return false;
   event.preventDefault();
   event.stopPropagation();
   const menu = new import_obsidian12.Menu();
-  addCopyItem(menu, text, "\u590D\u5236", container.ownerDocument);
+  addCopyItem(menu, selectedText, "\u590D\u5236", container.ownerDocument);
   menu.showAtMouseEvent(event);
   return true;
 }
@@ -2777,7 +3032,9 @@ var MemoCard = class {
     }
   }
   renderEditorMirror(container, text) {
+    var _a, _b;
     container.empty();
+    if ((_b = (_a = this.options).isMobileLayout) == null ? void 0 : _b.call(_a)) return;
     this.renderTextWithTags(container, text || " ");
   }
   async toggleCompleted() {
@@ -3201,6 +3458,7 @@ var MemoComposer = class {
   renderMirrors() {
     this.titleMirror.empty();
     this.bodyMirror.empty();
+    if (this.isMobileLayout()) return;
     renderTextWithTags(this.titleMirror, this.titleInput.value || " ");
     renderTextWithTags(this.bodyMirror, this.textarea.value || " ");
   }
@@ -3255,11 +3513,19 @@ var MemoComposer = class {
         event.stopPropagation();
         void this.openPendingAttachment(attachment);
       });
-      ownerContextMenu(
-        item,
-        () => void this.downloadPendingAttachment(attachment),
-        () => this.removePendingAttachment(attachment)
-      );
+      item.addEventListener("contextmenu", (event) => {
+        var _a2;
+        event.preventDefault();
+        event.stopPropagation();
+        openAttachmentContextMenu(event, {
+          isMobile: Boolean((_a2 = import_obsidian14.Platform) == null ? void 0 : _a2.isMobile) || this.isMobileLayout(),
+          isMedia: isMediaAttachment(attachment.name, attachment.mime),
+          onSaveToGallery: () => void this.savePendingAttachmentToGallery(attachment),
+          onShare: () => void this.sharePendingAttachment(attachment),
+          onDownload: () => void this.downloadPendingAttachment(attachment),
+          onRemove: () => this.removePendingAttachment(attachment)
+        });
+      });
     }
   }
   removePendingAttachment(attachment) {
@@ -3288,7 +3554,10 @@ var MemoComposer = class {
       return;
     }
     if (attachment.mime.startsWith("image/") && attachment.previewUrl) {
-      (_b = this.attachmentService) == null ? void 0 : _b.previewImage(attachment.previewUrl, attachment.name);
+      (_b = this.attachmentService) == null ? void 0 : _b.previewImage(attachment.previewUrl, attachment.name, {
+        onSaveToGallery: () => void this.savePendingAttachmentToGallery(attachment),
+        onShare: () => void this.sharePendingAttachment(attachment)
+      });
       return;
     }
     try {
@@ -3320,6 +3589,34 @@ var MemoComposer = class {
     }
     await ((_b = this.attachmentService) == null ? void 0 : _b.downloadExternalFile(attachment.file));
   }
+  async savePendingAttachmentToGallery(attachment) {
+    var _a, _b;
+    if (attachment.kind === "vault") {
+      await ((_a = this.attachmentService) == null ? void 0 : _a.saveAttachmentToGallery({
+        path: attachment.file.path,
+        name: attachment.name,
+        mime: attachment.mime,
+        size: attachment.size,
+        managed: false
+      }));
+      return;
+    }
+    await ((_b = this.attachmentService) == null ? void 0 : _b.saveExternalFileToGallery(attachment.file));
+  }
+  async sharePendingAttachment(attachment) {
+    var _a, _b;
+    if (attachment.kind === "vault") {
+      await ((_a = this.attachmentService) == null ? void 0 : _a.shareAttachment({
+        path: attachment.file.path,
+        name: attachment.name,
+        mime: attachment.mime,
+        size: attachment.size,
+        managed: false
+      }));
+      return;
+    }
+    await ((_b = this.attachmentService) == null ? void 0 : _b.shareExternalFile(attachment.file));
+  }
   async persistPendingAttachments(memo) {
     if (!this.attachmentService || this.pendingAttachments.length === 0) return;
     const externalFiles = this.pendingAttachments.filter((attachment) => attachment.kind === "external").map((attachment) => attachment.file);
@@ -3329,16 +3626,6 @@ var MemoComposer = class {
     }
   }
 };
-function ownerContextMenu(item, onDownload, onRemove) {
-  item.addEventListener("contextmenu", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const menu = new import_obsidian14.Menu();
-    menu.addItem((entry) => entry.setTitle("\u4E0B\u8F7D").setIcon("download").onClick(onDownload));
-    menu.addItem((entry) => entry.setTitle("\u5220\u9664").setIcon("trash-2").onClick(onRemove));
-    menu.showAtMouseEvent(event);
-  });
-}
 function renderTextWithTags(container, text) {
   const pattern = /#([\p{L}\p{N}_/-]+)/gu;
   let cursor = 0;

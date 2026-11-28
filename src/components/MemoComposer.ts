@@ -1,12 +1,12 @@
 import { Menu, Notice, Platform, setIcon } from "obsidian";
 import type { Component, TFile } from "obsidian";
 import type { AttachmentService } from "../services/AttachmentService";
-import { inferMime } from "../services/AttachmentService";
+import { inferMime, isMediaAttachment } from "../services/AttachmentService";
 import { type MobileUploadSource, getDesktopUploadPath } from "../services/UploadPicker";
 import type { MemoRepository } from "../services/MemoRepository";
 import type { MemoRecord, MemoType } from "../types";
 import { errorMessage, joinMemoContent } from "../utils";
-import { prepareVideoThumbnail } from "./MemoAttachmentList";
+import { openAttachmentContextMenu, prepareVideoThumbnail } from "./MemoAttachmentList";
 import { createTagSuggestionControl } from "./TagSuggestionControl";
 import { openTextEditingMenu } from "./TextEditingMenu";
 import { bindTitleToBody } from "./TitleBodyInput";
@@ -307,6 +307,7 @@ export class MemoComposer {
   private renderMirrors(): void {
     this.titleMirror.empty();
     this.bodyMirror.empty();
+    if (this.isMobileLayout()) return;
     renderTextWithTags(this.titleMirror, this.titleInput.value || " ");
     renderTextWithTags(this.bodyMirror, this.textarea.value || " ");
   }
@@ -366,11 +367,18 @@ export class MemoComposer {
         event.stopPropagation();
         void this.openPendingAttachment(attachment);
       });
-      ownerContextMenu(
-        item,
-        () => void this.downloadPendingAttachment(attachment),
-        () => this.removePendingAttachment(attachment),
-      );
+      item.addEventListener("contextmenu", (event: MouseEvent) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openAttachmentContextMenu(event, {
+          isMobile: Boolean(Platform?.isMobile) || this.isMobileLayout(),
+          isMedia: isMediaAttachment(attachment.name, attachment.mime),
+          onSaveToGallery: () => void this.savePendingAttachmentToGallery(attachment),
+          onShare: () => void this.sharePendingAttachment(attachment),
+          onDownload: () => void this.downloadPendingAttachment(attachment),
+          onRemove: () => this.removePendingAttachment(attachment),
+        });
+      });
     }
   }
 
@@ -397,7 +405,10 @@ export class MemoComposer {
       return;
     }
     if (attachment.mime.startsWith("image/") && attachment.previewUrl) {
-      this.attachmentService?.previewImage(attachment.previewUrl, attachment.name);
+      this.attachmentService?.previewImage(attachment.previewUrl, attachment.name, {
+        onSaveToGallery: () => void this.savePendingAttachmentToGallery(attachment),
+        onShare: () => void this.sharePendingAttachment(attachment),
+      });
       return;
     }
     try {
@@ -426,6 +437,26 @@ export class MemoComposer {
     await this.attachmentService?.downloadExternalFile(attachment.file);
   }
 
+  private async savePendingAttachmentToGallery(attachment: PendingAttachment): Promise<void> {
+    if (attachment.kind === "vault") {
+      await this.attachmentService?.saveAttachmentToGallery({
+        path: attachment.file.path, name: attachment.name, mime: attachment.mime, size: attachment.size, managed: false,
+      });
+      return;
+    }
+    await this.attachmentService?.saveExternalFileToGallery(attachment.file);
+  }
+
+  private async sharePendingAttachment(attachment: PendingAttachment): Promise<void> {
+    if (attachment.kind === "vault") {
+      await this.attachmentService?.shareAttachment({
+        path: attachment.file.path, name: attachment.name, mime: attachment.mime, size: attachment.size, managed: false,
+      });
+      return;
+    }
+    await this.attachmentService?.shareExternalFile(attachment.file);
+  }
+
   private async persistPendingAttachments(memo: MemoRecord): Promise<void> {
     if (!this.attachmentService || this.pendingAttachments.length === 0) return;
     const externalFiles = this.pendingAttachments
@@ -436,17 +467,6 @@ export class MemoComposer {
       if (attachment.kind === "vault") await this.attachmentService.linkChosenVaultFile(memo.file, attachment.file);
     }
   }
-}
-
-function ownerContextMenu(item: HTMLElement, onDownload: () => void, onRemove: () => void): void {
-  item.addEventListener("contextmenu", (event: MouseEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-    const menu = new Menu();
-    menu.addItem((entry) => entry.setTitle("下载").setIcon("download").onClick(onDownload));
-    menu.addItem((entry) => entry.setTitle("删除").setIcon("trash-2").onClick(onRemove));
-    menu.showAtMouseEvent(event);
-  });
 }
 
 function renderTextWithTags(container: HTMLElement, text: string): void {

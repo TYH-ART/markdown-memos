@@ -1,6 +1,6 @@
-import { Menu } from "obsidian";
+import { Menu, Platform } from "obsidian";
 import type { Component } from "obsidian";
-import type { AttachmentService } from "../services/AttachmentService";
+import { isMediaAttachment, type AttachmentService } from "../services/AttachmentService";
 import type { MemoAttachment } from "../types";
 
 export class MemoAttachmentList {
@@ -23,7 +23,7 @@ export class MemoAttachmentList {
   }
 
   private renderAttachment(container: HTMLElement, attachment: MemoAttachment): void {
-    const isMedia = attachment.mime.startsWith("image/") || attachment.mime.startsWith("video/");
+    const isMedia = isMediaAttachment(attachment.name, attachment.mime);
     const item = container.createDiv({
       cls: `obsidian-memos-attachment${isMedia ? " is-media" : ""}`,
       attr: { role: "button", tabindex: "0", title: attachment.name },
@@ -54,12 +54,42 @@ export class MemoAttachmentList {
     this.owner.registerDomEvent(item, "contextmenu", (event: MouseEvent) => {
       event.preventDefault();
       event.stopPropagation();
-      const menu = new Menu();
-      menu.addItem((entry) => entry.setTitle("下载").setIcon("download").onClick(() => void this.attachmentService.downloadAttachment(attachment)));
-      menu.addItem((entry) => entry.setTitle("删除").setIcon("trash-2").onClick(() => void this.onRemove(attachment)));
-      menu.showAtMouseEvent(event);
+      const isMobile = Boolean(Platform?.isMobile) || this.enableVideoThumbnails;
+      openAttachmentContextMenu(event, {
+        isMobile,
+        isMedia,
+        onSaveToGallery: () => void this.attachmentService.saveAttachmentToGallery(attachment),
+        onShare: () => void this.attachmentService.shareAttachment(attachment),
+        onDownload: () => void this.attachmentService.downloadAttachment(attachment),
+        onRemove: () => void this.onRemove(attachment),
+      });
     });
   }
+}
+
+export interface AttachmentMenuActions {
+  isMobile: boolean;
+  isMedia: boolean;
+  onSaveToGallery: () => void;
+  onShare: () => void;
+  onDownload: () => void;
+  onRemove: () => void;
+}
+
+export function openAttachmentContextMenu(event: MouseEvent, actions: AttachmentMenuActions): void {
+  const menu = new Menu();
+  if (actions.isMobile) {
+    if (actions.isMedia) {
+      menu.addItem((entry) => entry.setTitle("保存到相册").setIcon("image-down").onClick(actions.onSaveToGallery));
+    }
+    menu.addItem((entry) => entry.setTitle("转发").setIcon("share-2").onClick(actions.onShare));
+    menu.addItem((entry) => entry.setTitle("下载").setIcon("download").onClick(actions.onDownload));
+    menu.addItem((entry) => entry.setTitle("删除").setIcon("trash-2").onClick(actions.onRemove));
+  } else {
+    menu.addItem((entry) => entry.setTitle("下载").setIcon("download").onClick(actions.onDownload));
+    menu.addItem((entry) => entry.setTitle("删除").setIcon("trash-2").onClick(actions.onRemove));
+  }
+  menu.showAtMouseEvent(event);
 }
 
 export function prepareVideoThumbnail(video: HTMLVideoElement): void {

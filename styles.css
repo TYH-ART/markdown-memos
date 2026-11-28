@@ -1623,41 +1623,58 @@ body.is-mobile .obsidian-memos-view-container.is-mobile .view-header,
   display: block;
 }
 
-.is-mobile .obsidian-memos-composer__field.is-title .obsidian-memos-composer__mirror,
-.is-mobile .obsidian-memos-composer__title {
-  min-height: 48px;
-  padding: 12px 14px 10px;
-  font-size: 1.15rem;
+/* On mobile WebViews, transparent inputs over a mirror div hide CJK IME
+ * composition text and drift out of alignment with the native caret. Render
+ * real native text directly in the mobile inputs and textareas instead. */
+.obsidian-memos-view.is-mobile .obsidian-memos-composer__mirror,
+.obsidian-memos-view.is-mobile .obsidian-memos-card__editor-mirror {
+  display: none;
 }
 
-.is-mobile .obsidian-memos-composer__title::placeholder {
-  color: var(--text-faint);
-  -webkit-text-fill-color: var(--text-faint);
-  font-size: 1.15rem;
+.obsidian-memos-view.is-mobile .obsidian-memos-composer__field > input,
+.obsidian-memos-view.is-mobile .obsidian-memos-composer__field > textarea,
+.obsidian-memos-view.is-mobile .obsidian-memos-card__editor-field > input,
+.obsidian-memos-view.is-mobile .obsidian-memos-card__editor-field > textarea {
+  color: var(--text-normal);
+  -webkit-text-fill-color: var(--text-normal);
+  caret-color: var(--text-normal);
 }
 
-.is-mobile .obsidian-memos-composer__field.is-body .obsidian-memos-composer__mirror {
-  min-height: 72px;
-  padding: 14px 14px 7px;
-}
-
-.is-mobile .obsidian-memos-composer__input {
-  height: 72px;
-  min-height: 72px;
-  padding: 14px 14px 7px;
-  resize: none;
-}
-
-.is-mobile .obsidian-memos-composer__input::placeholder {
+.obsidian-memos-view.is-mobile .obsidian-memos-composer__field > input::placeholder,
+.obsidian-memos-view.is-mobile .obsidian-memos-composer__field > textarea::placeholder,
+.obsidian-memos-view.is-mobile .obsidian-memos-card__editor-field > input::placeholder,
+.obsidian-memos-view.is-mobile .obsidian-memos-card__editor-field > textarea::placeholder {
   color: var(--text-faint);
   -webkit-text-fill-color: var(--text-faint);
   opacity: 1;
 }
 
-.is-mobile .obsidian-memos-composer.is-mobile-expanded .obsidian-memos-composer__field.is-body .obsidian-memos-composer__mirror,
-.is-mobile .obsidian-memos-composer.is-mobile-expanded .obsidian-memos-composer__input {
+.obsidian-memos-view.is-mobile input.obsidian-memos-composer__title {
+  min-height: 60px;
+  padding: 17px 16px 15px;
+  font-size: 1.5rem;
+  line-height: 1.35;
+}
+
+.obsidian-memos-view.is-mobile input.obsidian-memos-composer__title::placeholder {
+  font-size: 1.5rem;
+  line-height: 1.35;
+}
+
+.obsidian-memos-view.is-mobile textarea.obsidian-memos-composer__input {
+  box-sizing: border-box;
+  height: 70px;
+  min-height: 70px;
+  padding: 12px 16px 6px;
+  resize: none;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.obsidian-memos-view.is-mobile .obsidian-memos-composer.is-mobile-expanded textarea.obsidian-memos-composer__input {
   height: 104px;
   min-height: 104px;
+  padding: 16px 16px 12px;
 }
 
 .is-mobile .obsidian-memos-composer__footer {

@@ -42,24 +42,33 @@ function readClipboardText(doc?: Document | null): Promise<string> {
   return navigator.clipboard.readText();
 }
 
+function getSelectedTextInContainer(container: HTMLElement): string {
+  const selection = container.ownerDocument?.getSelection?.();
+  if (!selection || selection.isCollapsed) return "";
+  if (typeof container.contains === "function"
+      && (!container.contains(selection.anchorNode) || !container.contains(selection.focusNode))) {
+    return "";
+  }
+  return selection.toString();
+}
+
 export function openReadingCopyMenu(container: HTMLElement, event: MouseEvent, content?: string): boolean {
+  const selectedText = getSelectedTextInContainer(container);
   if (content !== undefined) {
     event.preventDefault();
     event.stopPropagation();
     const menu = new Menu();
-    addCopyItem(menu, splitMemoContent(content).body, "复制", container.ownerDocument);
+    addCopyItem(menu, selectedText, "复制", container.ownerDocument);
+    addCopyItem(menu, splitMemoContent(content).body, "复制文本", container.ownerDocument);
     addCopyItem(menu, memoClipboardText(content), "复制所有", container.ownerDocument);
     menu.showAtMouseEvent(event);
     return true;
   }
-  const selection = container.ownerDocument.getSelection();
-  if (!selection || selection.isCollapsed || !container.contains(selection.anchorNode)
-      || !container.contains(selection.focusNode)) return false;
-  const text = selection.toString();
+  if (!selectedText) return false;
   event.preventDefault();
   event.stopPropagation();
   const menu = new Menu();
-  addCopyItem(menu, text, "复制", container.ownerDocument);
+  addCopyItem(menu, selectedText, "复制", container.ownerDocument);
   menu.showAtMouseEvent(event);
   return true;
 }
