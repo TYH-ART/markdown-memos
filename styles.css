@@ -1,6 +1,6 @@
-.obsidian-memos-view {
+.view-content.obsidian-memos-view {
   --memos-content-width: 720px;
-  padding: 0 !important;
+  padding: 0;
   background: var(--background-primary);
   color: var(--text-normal);
   overflow-y: auto;
@@ -84,45 +84,45 @@
   line-height: 1.65;
 }
 
-.obsidian-memos-composer__field > input,
-.obsidian-memos-composer__field > textarea {
+.obsidian-memos-view .obsidian-memos-composer__field > input,
+.obsidian-memos-view .obsidian-memos-composer__field > textarea {
   position: relative;
   z-index: 1;
   /* The mirror below renders the value (including highlighted tags). Keep the
    * native control transparent so it cannot cover the mirror with theme text. */
-  color: transparent !important;
+  color: transparent;
   -webkit-text-fill-color: transparent;
   caret-color: var(--text-normal);
 }
 
-.obsidian-memos-composer__title {
+.obsidian-memos-view input.obsidian-memos-composer__title {
   display: block;
   width: 100%;
   height: auto;
   margin: 0;
   min-height: 60px;
   padding: 17px 16px 15px;
-  border: 0 !important;
-  border-bottom: 1px solid var(--background-modifier-border) !important;
-  border-radius: 0 !important;
-  background: transparent !important;
+  border: 0;
+  border-bottom: 1px solid var(--background-modifier-border);
+  border-radius: 0;
+  background: transparent;
   box-shadow: none;
-  color: var(--text-muted);
+  color: transparent;
   font-family: var(--font-text);
   font-size: 1.5rem;
   line-height: 1.35;
   font-weight: var(--font-semibold);
 }
 
-.obsidian-memos-composer__title::placeholder {
-  color: var(--text-faint) !important;
-  -webkit-text-fill-color: var(--text-faint) !important;
+.obsidian-memos-view input.obsidian-memos-composer__title::placeholder {
+  color: var(--text-faint);
+  -webkit-text-fill-color: var(--text-faint);
   font-size: 1.5rem;
   line-height: 1.35;
   opacity: 1;
 }
 
-.obsidian-memos-composer__title:focus {
+.obsidian-memos-view input.obsidian-memos-composer__title:focus {
   border-bottom-color: var(--background-modifier-border);
   box-shadow: none;
 }
@@ -145,37 +145,37 @@
   line-height: var(--line-height-normal);
 }
 
-.obsidian-memos-composer__input {
+.obsidian-memos-view textarea.obsidian-memos-composer__input {
   min-height: 180px;
   padding: 16px 16px 12px;
   font-size: 1rem;
   line-height: 1.65;
-  background: transparent !important;
-  border: 0 !important;
-  box-shadow: none !important;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
 }
 
 /* Obsidian themes commonly add an opaque form-field hover fill. The composer
  * uses a transparent native control over a text mirror, so that fill would
  * hide the mirror (and make the input appear to lose its contents). */
-.obsidian-memos-composer__field > input:hover,
-.obsidian-memos-composer__field > input:focus,
-.obsidian-memos-composer__field > textarea:hover,
-.obsidian-memos-composer__field > textarea:focus {
-  background: transparent !important;
-  background-color: transparent !important;
-  box-shadow: none !important;
+.obsidian-memos-view .obsidian-memos-composer__field > input:hover,
+.obsidian-memos-view .obsidian-memos-composer__field > input:focus,
+.obsidian-memos-view .obsidian-memos-composer__field > textarea:hover,
+.obsidian-memos-view .obsidian-memos-composer__field > textarea:focus {
+  background: transparent;
+  background-color: transparent;
+  box-shadow: none;
 }
 
-.obsidian-memos-composer__input:focus,
-.obsidian-memos-card__editor:focus {
+.obsidian-memos-view textarea.obsidian-memos-composer__input:focus,
+.obsidian-memos-view textarea.obsidian-memos-card__editor:focus {
   border: 0;
   box-shadow: none;
 }
 
-.obsidian-memos-composer__input::placeholder {
-  color: var(--text-faint) !important;
-  -webkit-text-fill-color: var(--text-faint) !important;
+.obsidian-memos-view textarea.obsidian-memos-composer__input::placeholder {
+  color: var(--text-faint);
+  -webkit-text-fill-color: var(--text-faint);
   opacity: 1;
 }
 
@@ -504,29 +504,29 @@
   box-sizing: border-box;
 }
 
-.obsidian-memos-card__editor-field > input,
-.obsidian-memos-card__editor-field > textarea {
+.obsidian-memos-view .obsidian-memos-card__editor-field > input,
+.obsidian-memos-view .obsidian-memos-card__editor-field > textarea {
   position: relative;
   z-index: 1;
-  color: transparent !important;
+  color: transparent;
   caret-color: var(--text-normal);
-  background: transparent !important;
+  background: transparent;
   -webkit-text-fill-color: transparent;
 }
 
-.obsidian-memos-card__editor-field > input::placeholder,
-.obsidian-memos-card__editor-field > textarea::placeholder {
-  color: var(--text-faint) !important;
+.obsidian-memos-view .obsidian-memos-card__editor-field > input::placeholder,
+.obsidian-memos-view .obsidian-memos-card__editor-field > textarea::placeholder {
+  color: var(--text-faint);
   -webkit-text-fill-color: var(--text-faint);
 }
 
-.obsidian-memos-card__editor-field > input:hover,
-.obsidian-memos-card__editor-field > input:focus,
-.obsidian-memos-card__editor-field > textarea:hover,
-.obsidian-memos-card__editor-field > textarea:focus {
-  background: transparent !important;
-  background-color: transparent !important;
-  box-shadow: none !important;
+.obsidian-memos-view .obsidian-memos-card__editor-field > input:hover,
+.obsidian-memos-view .obsidian-memos-card__editor-field > input:focus,
+.obsidian-memos-view .obsidian-memos-card__editor-field > textarea:hover,
+.obsidian-memos-view .obsidian-memos-card__editor-field > textarea:focus {
+  background: transparent;
+  background-color: transparent;
+  box-shadow: none;
 }
 
 .obsidian-memos-card__autosave-hint {
@@ -574,12 +574,12 @@
   -webkit-user-select: text;
 }
 
-.obsidian-memos-card__display a.external-link,
-.obsidian-memos-card__display a[href^="mailto:"] {
-  color: inherit !important;
-  background: none !important;
+.obsidian-memos-view .obsidian-memos-card__display a.external-link,
+.obsidian-memos-view .obsidian-memos-card__display a[href^="mailto:"] {
+  color: inherit;
+  background: none;
   padding-inline-end: 0;
-  text-decoration: none !important;
+  text-decoration: none;
   box-shadow: none;
 }
 
@@ -1088,7 +1088,10 @@
 }
 
 .obsidian-memos-detail-feed {
-  display: contents;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .obsidian-memos-feed-item {
@@ -1374,15 +1377,15 @@
 }
 
 .obsidian-memos-view:not(.is-mobile) .obsidian-memos-composer__field.is-title .obsidian-memos-composer__mirror,
-.obsidian-memos-view:not(.is-mobile) .obsidian-memos-composer__title {
-  box-sizing: border-box !important;
-  min-height: 48px !important;
-  padding: 12px 14px 10px !important;
-  font-family: var(--font-text) !important;
-  font-size: 1.5rem !important;
-  line-height: 1.35 !important;
-  font-weight: var(--font-semibold) !important;
-  letter-spacing: normal !important;
+.obsidian-memos-view:not(.is-mobile) input.obsidian-memos-composer__title {
+  box-sizing: border-box;
+  min-height: 48px;
+  padding: 12px 14px 10px;
+  font-family: var(--font-text);
+  font-size: 1.5rem;
+  line-height: 1.35;
+  font-weight: var(--font-semibold);
+  letter-spacing: normal;
 }
 
 .obsidian-memos-view:not(.is-mobile) .obsidian-memos-composer__field.is-body .obsidian-memos-composer__mirror,
@@ -2351,10 +2354,10 @@ body.is-mobile .obsidian-memos-view-container.is-mobile .view-header,
   font-weight: 500;
 }
 
-.obsidian-memos-tag-control__button.is-active {
-  background: transparent !important;
-  color: var(--interactive-accent) !important;
-  box-shadow: none !important;
+.obsidian-memos-view button.obsidian-memos-tag-control__button.is-active {
+  background: transparent;
+  color: var(--interactive-accent);
+  box-shadow: none;
 }
 
 .obsidian-memos-view:not(.is-mobile) .obsidian-memos-toolbar__new {
@@ -2398,36 +2401,37 @@ body.is-mobile .obsidian-memos-view-container.is-mobile .view-header,
   right: 0;
 }
 
-.obsidian-memos-tag-control__popup button {
+.obsidian-memos-view .obsidian-memos-tag-control__popup button {
   width: 100%;
   min-height: 28px;
   justify-content: flex-start;
   padding: 4px 8px;
   border: 0;
-  background: transparent !important;
-  color: var(--text-normal) !important;
+  background: transparent;
+  color: var(--text-normal);
   font-size: var(--font-ui-small);
   font-weight: var(--font-medium);
   text-align: left;
+  box-shadow: none;
 }
 
-.obsidian-memos-tag-control__popup button:hover,
-.obsidian-memos-tag-control__popup button:focus,
-.obsidian-memos-tag-control__popup button:active {
-  background: transparent !important;
-  color: var(--interactive-accent) !important;
-  box-shadow: none !important;
+.obsidian-memos-view .obsidian-memos-tag-control__popup button:hover,
+.obsidian-memos-view .obsidian-memos-tag-control__popup button:focus,
+.obsidian-memos-view .obsidian-memos-tag-control__popup button:active {
+  background: transparent;
+  color: var(--interactive-accent);
+  box-shadow: none;
 }
 
 .is-mobile .obsidian-memos-tag-control__popup.is-open {
   gap: 0;
 }
 
-.is-mobile .obsidian-memos-tag-control__popup button {
-  min-height: 26px !important;
-  margin: 0 !important;
-  padding-block: 2px !important;
-  line-height: 1.25 !important;
+.obsidian-memos-view.is-mobile .obsidian-memos-tag-control__popup button {
+  min-height: 26px;
+  margin: 0;
+  padding-block: 2px;
+  line-height: 1.25;
 }
 
 .obsidian-memos-card__reading-close {
@@ -2706,13 +2710,13 @@ body.is-mobile .obsidian-memos-view-container.is-mobile .view-header,
   -webkit-touch-callout: default;
 }
 
-.obsidian-memos-view button.obsidian-memos-mobile-library__trash {
-  box-shadow: none !important;
+body .obsidian-memos-view button.obsidian-memos-mobile-library__trash {
+  box-shadow: none;
 }
-.obsidian-memos-view .obsidian-memos-mobile-library button,
-.obsidian-memos-view .obsidian-memos-list-row button,
-.obsidian-memos-view .obsidian-memos-list-item {
-  box-shadow: none !important;
+body .obsidian-memos-view .obsidian-memos-mobile-library button,
+body .obsidian-memos-view .obsidian-memos-list-row button,
+body .obsidian-memos-view .obsidian-memos-list-item {
+  box-shadow: none;
 }
 
 .obsidian-memos-view [data-sort-key] {
@@ -2885,20 +2889,20 @@ body.is-mobile .obsidian-memos-view-container.is-mobile .view-header,
 
 .memos-floating-menu.is-column {
   flex-direction: column;
-  min-width: 152px;
+  min-width: 112px;
   padding: 5px;
   gap: 1px;
 }
 
-body .memos-floating-overlay .memos-floating-menu button.memos-floating-menu__item {
+body .memos-floating-overlay .memos-floating-menu button.clickable-icon.memos-floating-menu__item {
   display: inline-flex;
   align-items: center;
-  border: 0 !important;
+  border: 0;
   border-radius: 8px;
-  background: transparent !important;
-  background-color: transparent !important;
+  background: transparent;
+  background-color: transparent;
   color: var(--text-normal);
-  box-shadow: none !important;
+  box-shadow: none;
   font-size: var(--font-ui-medium);
   font-weight: var(--font-normal);
   line-height: 1.3;
@@ -2906,14 +2910,14 @@ body .memos-floating-overlay .memos-floating-menu button.memos-floating-menu__it
   cursor: pointer;
 }
 
-body .memos-floating-overlay .memos-floating-menu.is-row button.memos-floating-menu__item {
+body .memos-floating-overlay .memos-floating-menu.is-row button.clickable-icon.memos-floating-menu__item {
   justify-content: center;
   min-height: 36px;
   padding: 6px 12px;
   gap: 6px;
 }
 
-body .memos-floating-overlay .memos-floating-menu.is-column button.memos-floating-menu__item {
+body .memos-floating-overlay .memos-floating-menu.is-column button.clickable-icon.memos-floating-menu__item {
   justify-content: flex-start;
   width: 100%;
   min-height: 40px;
@@ -2921,27 +2925,27 @@ body .memos-floating-overlay .memos-floating-menu.is-column button.memos-floatin
   gap: 10px;
 }
 
-body .memos-floating-overlay .memos-floating-menu button.memos-floating-menu__item:hover:not(:disabled),
-body .memos-floating-overlay .memos-floating-menu button.memos-floating-menu__item:active:not(:disabled) {
-  background: var(--background-modifier-hover) !important;
-  background-color: var(--background-modifier-hover) !important;
-  box-shadow: none !important;
+body .memos-floating-overlay .memos-floating-menu button.clickable-icon.memos-floating-menu__item:hover:not(:disabled),
+body .memos-floating-overlay .memos-floating-menu button.clickable-icon.memos-floating-menu__item:active:not(:disabled) {
+  background: var(--background-modifier-hover);
+  background-color: var(--background-modifier-hover);
+  box-shadow: none;
 }
 
-body .memos-floating-overlay .memos-floating-menu button.memos-floating-menu__item:disabled {
+body .memos-floating-overlay .memos-floating-menu button.clickable-icon.memos-floating-menu__item:disabled {
   opacity: 0.36;
-  background: transparent !important;
-  background-color: transparent !important;
+  background: transparent;
+  background-color: transparent;
   cursor: default;
 }
 
-body .memos-floating-overlay .memos-floating-menu button.memos-floating-menu__item.is-danger:not(:disabled):hover,
-body .memos-floating-overlay .memos-floating-menu button.memos-floating-menu__item.is-danger:not(:disabled):active {
+body .memos-floating-overlay .memos-floating-menu button.clickable-icon.memos-floating-menu__item.is-danger:not(:disabled):hover,
+body .memos-floating-overlay .memos-floating-menu button.clickable-icon.memos-floating-menu__item.is-danger:not(:disabled):active {
   color: var(--text-error);
 }
 
-body .memos-floating-overlay .memos-floating-menu button.memos-floating-menu__item.is-danger:not(:disabled):hover .memos-floating-menu__icon,
-body .memos-floating-overlay .memos-floating-menu button.memos-floating-menu__item.is-danger:not(:disabled):active .memos-floating-menu__icon {
+body .memos-floating-overlay .memos-floating-menu button.clickable-icon.memos-floating-menu__item.is-danger:not(:disabled):hover .memos-floating-menu__icon,
+body .memos-floating-overlay .memos-floating-menu button.clickable-icon.memos-floating-menu__item.is-danger:not(:disabled):active .memos-floating-menu__icon {
   color: var(--text-error);
 }
 

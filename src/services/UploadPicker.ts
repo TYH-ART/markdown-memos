@@ -6,7 +6,7 @@ const selectedPaths = new WeakMap<File, string>();
 const lastFolderKey = "markdown-memos:last-upload-folder";
 
 export async function getDesktopUploadPath(file: File): Promise<string> {
-  if (!Platform.isDesktopApp) return "";
+  if (!Platform.isDesktop || !Platform.isDesktopApp) return "";
   const known = selectedPaths.get(file) || (file as File & { path?: string }).path;
   if (known) return known;
   try {
@@ -24,20 +24,19 @@ export async function pickUploadFiles(app: App, accept: string, mimeFor: (name: 
     return pickBrowserFiles(app, filter, mobileSource === "camera");
   }
   if (accept === "*/*") {
-    const dialog = Platform.isDesktopApp ? await getDesktopDialog() : undefined;
-    if (Platform.isDesktopApp && dialog) {
-      const saved: unknown = app.loadLocalStorage ? app.loadLocalStorage(lastFolderKey) : window.localStorage.getItem(lastFolderKey);
+    const dialog = Platform.isDesktop && Platform.isDesktopApp ? await getDesktopDialog() : undefined;
+    if (Platform.isDesktop && Platform.isDesktopApp && dialog) {
+      const saved: unknown = app.loadLocalStorage?.(lastFolderKey);
       const result = await dialog.showOpenDialog({
         title: "上传附件",
         properties: ["openFile", "multiSelections"],
         defaultPath: typeof saved === "string" ? saved : undefined,
       });
       if (result.canceled || !result.filePaths.length) return [];
-      const fs: typeof import("fs/promises") = await import("fs/promises");
-      const path: typeof import("path") = await import("path");
+      const fs = await import("fs/promises");
+      const path = await import("path");
       const dir = path.dirname(result.filePaths[0]);
-      if (app.saveLocalStorage) app.saveLocalStorage(lastFolderKey, dir);
-      else window.localStorage.setItem(lastFolderKey, dir);
+      app.saveLocalStorage?.(lastFolderKey, dir);
       const files: File[] = [];
       for (const source of result.filePaths) {
         const name = path.basename(source);

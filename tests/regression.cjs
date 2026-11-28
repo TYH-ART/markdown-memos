@@ -108,7 +108,7 @@ test('Desktop export preserves every binary byte including nulls and high bytes'
     const dest = path.join(dir, '中文附件.zip');
     const bytes = Uint8Array.from({ length: 65537 }, (_, i) => i % 256);
     const { exportBinaryFile } = load('src/services/FileExport.ts', {
-      obsidian: { Platform: { isDesktopApp: true }, Notice: class {} },
+      obsidian: { Platform: { isDesktop: true, isDesktopApp: true }, Notice: class {} },
       electron: { remote: { dialog: { showSaveDialog: async () => ({ filePath: dest }) } } },
     });
     await exportBinaryFile({}, bytes.buffer, '中文附件.zip', 'application/zip');
@@ -119,7 +119,7 @@ test('Configured desktop download folder saves without overwriting or loading El
   const dir = await mkdtemp(path.join(tmpdir(), 'memos-default-download-'));
   try {
     const { exportBinaryFile } = load('src/services/FileExport.ts', {
-      obsidian: { Platform: { isDesktopApp: true }, Notice: class {} },
+      obsidian: { Platform: { isDesktop: true, isDesktopApp: true }, Notice: class {} },
     });
     const app = { loadLocalStorage: () => dir };
     await exportBinaryFile(app, new Uint8Array([1]).buffer, 'report.pdf', '');
@@ -131,7 +131,7 @@ test('Configured desktop download folder saves without overwriting or loading El
 test('Canceling export never writes a file', async () => {
   let written = false;
   const { exportBinaryFile } = load('src/services/FileExport.ts', {
-    obsidian: { Platform: { isDesktopApp: true }, Notice: class {} },
+    obsidian: { Platform: { isDesktop: true, isDesktopApp: true }, Notice: class {} },
     electron: { remote: { dialog: { showSaveDialog: async () => ({ canceled: true }) } } },
     'fs/promises': { writeFile: () => { written = true; } },
   });
@@ -225,7 +225,7 @@ test('Desktop upload remembers the source directory across picks and preserves n
     saveLocalStorage(key, value) { seed = value; },
   };
   const { pickUploadFiles, getDesktopUploadPath } = load('src/services/UploadPicker.ts', {
-    obsidian: { Platform: { isDesktopApp: true } },
+    obsidian: { Platform: { isDesktop: true, isDesktopApp: true } },
     electron: { remote: { dialog: { showOpenDialog(options) {
       lastOptions = options;
       return { canceled: cancel, filePaths: cancel ? [] : [source] };
@@ -366,7 +366,7 @@ test('Upload, re-read the memo and download everyday file types without changing
     const environment = {
       obsidian: { normalizePath: path => path, TFile, TFolder, FuzzySuggestModal: class {},
         parseYaml: JSON.parse, stringifyYaml: JSON.stringify, Notice: class {},
-        Platform: { isDesktopApp: true, isDesktopApp: true } },
+        Platform: { isDesktop: true, isDesktopApp: true } },
       electron: { remote: { dialog: { showOpenDialog: async () => ({ filePaths: sources }) } } },
     };
     const app = { vault, metadataCache: { getFileCache: () => null }, loadLocalStorage: () => output, saveLocalStorage() {} };
@@ -605,7 +605,7 @@ test('Mobile upload routes album, camera and files to the intended system picker
         return input;
       },
     } } };
-    const { pickUploadFiles } = load('src/services/UploadPicker.ts', { obsidian: { Platform: { isDesktopApp: true } } });
+    const { pickUploadFiles } = load('src/services/UploadPicker.ts', { obsidian: { Platform: { isDesktop: true, isDesktopApp: true } } });
     assert.deepEqual(await pickUploadFiles(app, '*/*', () => '', source), [selected]);
     assert.equal(input.accept, source === 'album' ? 'image/*,video/*' : source === 'camera' ? 'image/*' : '*/*');
     assert.equal(input.attributes.capture, source === 'camera' ? 'environment' : undefined);
@@ -731,7 +731,7 @@ test('Remote attachments resolve across Unicode normalization, basename fallback
         Modal: class {},
         FuzzySuggestModal: class {},
         Notice: class { constructor(msg) { notices.push(msg); } },
-        Platform: { isDesktopApp: true },
+        Platform: { isDesktop: true, isDesktopApp: true },
         normalizePath: (p) => p,
         requestUrl: async ({ url }) => {
           exported.push(url);
@@ -937,8 +937,8 @@ test('Mobile text editing menu opens as a WeChat-style vertical popover below th
   assert.equal(nativeMenuOpened, false);
   assert.match(menuNode.cls, /is-column/);
   assert.ok(parseInt(menuNode.style.top, 10) > 220);
-  assert.equal(createdButtons.length, 3);
-  send(createdButtons[1], 'click', {});
+  assert.equal(createdButtons.length, 1);
+  send(createdButtons[0], 'click', {});
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(input.value, 'abc来自手机剪贴板');
 });

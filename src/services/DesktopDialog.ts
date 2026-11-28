@@ -10,7 +10,7 @@ export interface DesktopDialog {
 }
 
 export async function getDesktopDialog(): Promise<DesktopDialog | undefined> {
-  if (!Platform.isDesktopApp) return;
+  if (!Platform.isDesktop || !Platform.isDesktopApp) return;
   try {
     const remote = (await import("electron")).remote ?? await import("@electron/remote");
     return remote.dialog;

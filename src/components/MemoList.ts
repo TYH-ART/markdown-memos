@@ -9,7 +9,6 @@ export interface MemoListPaneCallbacks {
   onSelect: (memo: MemoRecord) => void;
   onToggleTask: (memo: MemoRecord) => void;
   onDelete: (memo: MemoRecord) => void | Promise<void>;
-  onContextMenu: (memo: MemoRecord, event: MouseEvent) => void;
 }
 
 /** Renders compact Apple Notes-style summaries without rendering full Markdown. */
@@ -51,11 +50,8 @@ export class MemoList {
     });
     owner.registerDomEvent(this.listEl, "contextmenu", (event: MouseEvent) => {
       const target = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-memo-path]") : null;
-      const path = target?.dataset.memoPath;
-      const memo = path ? this.memos.find((item) => item.file.path === path) : undefined;
-      if (!memo) return;
+      if (!target) return;
       event.preventDefault();
-      if (!this.listEl.hasClass("is-arranging")) this.callbacks.onContextMenu(memo, event);
     });
   }
 

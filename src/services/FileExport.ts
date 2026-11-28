@@ -13,18 +13,16 @@ interface MobileFilePlugins {
 const downloadKey = "markdown-memos-download-folder";
 
 export function getDownloadFolder(app: App): string {
-  const value: unknown = app.loadLocalStorage ? app.loadLocalStorage(downloadKey)
-    : window.localStorage?.getItem(downloadKey + ":" + app.vault.getName());
+  const value: unknown = app.loadLocalStorage?.(downloadKey);
   return typeof value === "string" ? value.trim() : "";
 }
 
 export function setDownloadFolder(app: App, folder: string): void {
-  if (app.saveLocalStorage) app.saveLocalStorage(downloadKey, folder.trim());
-  else window.localStorage.setItem(downloadKey + ":" + app.vault.getName(), folder.trim());
+  app.saveLocalStorage?.(downloadKey, folder.trim());
 }
 
 async function askDesktopPath(app: App, suggested: string): Promise<string | undefined> {
-  if (!Platform.isDesktopApp) return;
+  if (!Platform.isDesktop || !Platform.isDesktopApp) return;
   const path = await import("path");
   return new Promise(resolve => {
     const modal = new Modal(app);
@@ -42,9 +40,9 @@ async function askDesktopPath(app: App, suggested: string): Promise<string | und
 }
 
 async function writeDesktopFile(app: App, folder: string, name: string, bytes: Uint8Array): Promise<string | undefined> {
-  if (!Platform.isDesktopApp) return;
-  const fs: typeof import("fs/promises") = await import("fs/promises");
-  const path: typeof import("path") = await import("path");
+  if (!Platform.isDesktop || !Platform.isDesktopApp) return;
+  const fs = await import("fs/promises");
+  const path = await import("path");
   if (folder) {
     if (!path.isAbsolute(folder)) throw new Error("请在插件设置中填写绝对下载路径");
     await fs.mkdir(folder, { recursive: true });
@@ -76,7 +74,7 @@ async function writeDesktopFile(app: App, folder: string, name: string, bytes: U
       new Notice(`已下载：${handle.name}`);
       return;
     }
-    const os: typeof import("os") = await import("os");
+    const os = await import("os");
     dest = await askDesktopPath(app, path.join(os.homedir(), name));
   }
   if (dest) await fs.writeFile(dest, bytes, { flag: dialog ? "w" : "wx" });
@@ -131,11 +129,11 @@ function chooseMobileFolder(app: App, allowSystem: boolean): Promise<string | ty
 export async function exportBinaryFile(app: App, data: ArrayBuffer, name: string, mime: string): Promise<void> {
   const folder = getDownloadFolder(app);
   name = name.replace(/[\\/:*?"<>|]/g, "-").replace(/^[.]+$|[. ]+$/g, "") || "attachment";
-  if (Platform.isDesktopApp) {
+  if (Platform.isDesktop && Platform.isDesktopApp) {
     const bytes = new Uint8Array(data);
     const dest = await writeDesktopFile(app, folder, name, bytes);
     if (!dest) return;
-    const fs: typeof import("fs/promises") = await import("fs/promises");
+    const fs = await import("fs/promises");
     const saved = await fs.readFile(dest);
     if (saved.length !== bytes.length || !saved.every((byte, index) => byte === bytes[index])) {
       throw new Error("导出文件校验失败，请重新下载");
@@ -159,7 +157,12 @@ export async function exportBinaryFile(app: App, data: ArrayBuffer, name: string
       data: arrayBufferToBase64(data),
       recursive: true,
     });
-    await plugins.Share.share({ title: name, url: uri, dialogTitle: "保存附件" });
+    try {
+      await plugins.Share.share({ title: name, url: uri, dialogTitle: "保存附件" });
+    } catch (error) {
+      if (error instanceof Error && (error.name === "AbortError" || /cancel/i.test(error.message))) return;
+      throw error;
+    }
     return;
   }
 

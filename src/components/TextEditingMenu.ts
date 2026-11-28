@@ -107,21 +107,9 @@ export function openTextEditingMenu(control: TextEditingControl, event: MouseEve
       };
     showFloatingMenu(control.ownerDocument, anchor, [
       {
-        title: "复制",
-        icon: "copy",
-        disabled: !selected.length,
-        onClick: () => void copySelection(selected, control.ownerDocument),
-      },
-      {
         title: "粘贴",
         icon: "clipboard-paste",
         onClick: () => void pasteSelection(control, start, end, bodyForTitle),
-      },
-      {
-        title: "剪切",
-        icon: "scissors",
-        disabled: !hasSelection,
-        onClick: () => void cutSelection(control, start, end),
       },
     ], {
       layout: "column",
@@ -138,15 +126,6 @@ export function openTextEditingMenu(control: TextEditingControl, event: MouseEve
   menu.addItem((item) => item.setTitle("粘贴").setIcon("clipboard-paste").onClick(() => void pasteSelection(control, start, end, bodyForTitle)));
   menu.addItem((item) => item.setTitle("剪切").setIcon("scissors").setDisabled(!hasSelection).onClick(() => void cutSelection(control, start, end)));
   menu.showAtMouseEvent(event);
-}
-
-async function copySelection(text: string, doc?: Document | null): Promise<void> {
-  if (!text.length) return;
-  try {
-    await writeClipboardText(text, doc);
-  } catch (error) {
-    new Notice(`复制失败：${errorMessage(error)}`);
-  }
 }
 
 async function pasteSelection(control: TextEditingControl, start: number, end: number, bodyForTitle?: HTMLTextAreaElement): Promise<void> {

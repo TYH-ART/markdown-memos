@@ -8,7 +8,7 @@ import { formatListDate, getMemoListTitle, getSummary, MemoList } from "../compo
 import { confirmMemoDeletion } from "../components/MemoDeleteModal";
 import type { MemoRecord } from "../types";
 import type { MemoNotebook } from "../types";
-import { extractMemoTagOccurrences, memoClipboardText } from "../utils";
+import { extractMemoTagOccurrences } from "../utils";
 
 export const MEMOS_VIEW_TYPE = "obsidian-memos-view";
 
@@ -291,7 +291,6 @@ export class MemosView extends ItemView {
       onSelect: (memo) => this.selectMemo(memo),
       onToggleTask: (memo) => void this.toggleTaskFromList(memo),
       onDelete: (memo) => this.deleteMemoFromList(memo, true),
-      onContextMenu: (memo, event) => this.openListContextMenu(memo, event),
     });
 
     const mobileScrim = this.splitEl.createDiv({ cls: "obsidian-memos-mobile-scrim" });
@@ -499,7 +498,6 @@ export class MemosView extends ItemView {
       if (!searchMode) this.bindSidebarRow(button, memo);
       button.addEventListener("contextmenu", event => {
         event.preventDefault();
-        if (!contents.hasClass("is-arranging")) this.openListContextMenu(memo, event);
       });
       button.dataset.memoPath = memo.file.path;
       const titleRow = button.createDiv({ cls: "obsidian-memos-mobile-library__content-title-row" });
@@ -983,21 +981,6 @@ export class MemosView extends ItemView {
     });
   }
 
-  private openListContextMenu(memo: MemoRecord, event: MouseEvent): void {
-    const menu = new Menu();
-    menu.addItem((item) => item.setTitle("复制").setIcon("copy").onClick(async () => {
-      try {
-        await navigator.clipboard.writeText(memoClipboardText(memo.content));
-        new Notice("已复制");
-      } catch {
-        new Notice("复制失败，请重试");
-      }
-    }));
-    menu.addItem((item) => item.setTitle(memo.pinned ? "取消置顶" : "置顶").setIcon("pin").onClick(() => void this.togglePinnedFromList(memo)));
-    menu.addItem((item) => item.setTitle("删除").setIcon("trash-2").onClick(() => void this.deleteMemoFromList(memo)));
-    menu.showAtMouseEvent(event);
-  }
-
   private openMoveMenu(memo: MemoRecord, event: MouseEvent): void {
     const targets = this.plugin.settings.memoNotebooks.filter(book => book.id !== memo.notebookId);
     if (!targets.length) { new Notice("请先创建另一个备忘录"); return; }
@@ -1021,16 +1004,6 @@ export class MemosView extends ItemView {
       new Notice("消息已移动");
     } catch {
       new Notice("移动失败，请重试");
-    }
-  }
-
-  private async togglePinnedFromList(memo: MemoRecord): Promise<void> {
-    try {
-      await this.plugin.repository.togglePinned(memo.file);
-      await this.refresh(memo.file.path);
-    } catch (error) {
-      console.error("[Markdown Memos] 更新置顶失败。", error);
-      new Notice("更新置顶失败");
     }
   }
 

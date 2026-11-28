@@ -27,35 +27,24 @@ async function copyText(doc: Document, value: string, bridge?: MobileBridge): Pr
       return;
     }
   } catch { /* Continue with the WebView clipboard. */ }
-  try {
-    const clipboard = doc.defaultView?.navigator.clipboard;
-    if (clipboard) { await clipboard.writeText(value); return; }
-  } catch { /* Some WebViews deny the asynchronous clipboard API. */ }
-  const field = doc.body.createEl("textarea");
-  field.readOnly = true;
-  field.value = value;
-  Object.assign(field.style, { position: "fixed", top: "0", left: "-9999px" });
-  try {
-    field.focus({ preventScroll: true });
-    field.select();
-    field.setSelectionRange(0, value.length);
-    if (!doc.execCommand("copy")) throw new Error("clipboard unavailable");
-  } finally { field.remove(); }
+  const clipboard = doc.defaultView?.navigator.clipboard;
+  if (!clipboard) throw new Error("clipboard unavailable");
+  await clipboard.writeText(value);
 }
 
 function caretAt(doc: Document, x: number, y: number): Range | undefined {
   const browser = doc as Document & {
-    caretRangeFromPoint?: (x: number, y: number) => Range | null;
     caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+    caretRangeFromPoint?: (x: number, y: number) => Range | null;
   };
-  const range = browser.caretRangeFromPoint?.(x, y);
-  if (range) return range;
   const position = browser.caretPositionFromPoint?.(x, y);
-  if (!position) return;
-  const caret = doc.createRange();
-  caret.setStart(position.offsetNode, position.offset);
-  caret.collapse(true);
-  return caret;
+  if (position) {
+    const caret = doc.createRange();
+    caret.setStart(position.offsetNode, position.offset);
+    caret.collapse(true);
+    return caret;
+  }
+  return browser.caretRangeFromPoint?.(x, y) ?? undefined;
 }
 
 /** Find the closest rendered line, including the leading above/below its glyphs. */

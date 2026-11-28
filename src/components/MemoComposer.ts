@@ -401,7 +401,7 @@ export class MemoComposer {
       return;
     }
     try {
-      if (Platform.isDesktopApp) {
+      if (Platform.isDesktop && Platform.isDesktopApp) {
         const path = await getDesktopUploadPath(attachment.file);
         if (!path) throw new Error("请先保存这条备忘录，再用系统应用打开附件");
         const message = await (await import("electron")).shell.openPath(path);
