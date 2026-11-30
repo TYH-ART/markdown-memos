@@ -397,7 +397,8 @@ export class MemoCard {
 
   private async removeAttachment(attachment: MemoAttachment): Promise<void> {
     try {
-      await this.repository.removeAttachment(this.memo.file, attachment.path);
+      if (attachment.original) await this.repository.removeOriginal(this.memo.file, attachment.original);
+      else await this.repository.removeAttachment(this.memo.file, attachment.path);
       if (attachment.managed && !(await this.options.attachmentService.isAttachmentReferenced(attachment.path, this.memo.file.path))) {
         await this.options.attachmentService.deleteManagedAttachment(attachment);
       }

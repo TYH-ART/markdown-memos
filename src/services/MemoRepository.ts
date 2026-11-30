@@ -1,3 +1,4 @@
+import { wxBridgeAttachments } from "./WxBridgeOriginal";
 import { App, getAllTags, normalizePath, parseYaml, stringifyYaml, TFile, TFolder } from "obsidian";
 import type { CreateMemoOptions, MemoAttachment, MemoFrontmatter, MemoNotebook, MemoRecord, MemoType, ObsidianMemosSettings } from "../types";
 import { extractMemoTags, formatLocalIso, formatMemoBasename, normalizeMemoFolder } from "../utils";
@@ -207,6 +208,18 @@ export class MemoRepository {
     return this.readMemo(currentFile);
   }
 
+  public async removeOriginal(file: TFile, original: NonNullable<MemoAttachment["original"]>): Promise<void> {
+    await this.app.vault.process(this.requireFile(file), (markdown) => {
+      const { frontmatter, content } = this.parseDocument(markdown);
+      if (!Array.isArray(frontmatter.wxbridgeDownloads)) return markdown;
+      frontmatter.wxbridgeDownloads = frontmatter.wxbridgeDownloads.filter((row: unknown) =>
+        !row || typeof row !== "object" || !("token" in row) || row.token !== original.token);
+      frontmatter.modified = formatLocalIso(new Date());
+      const lines = content.split("\n").filter(line => !["下载", "下载原视频"].some(label => line.trimEnd().endsWith(` · [${label}](<${original.url}>)`)));
+      return this.serializeDocument(frontmatter, lines.join("\n"), false);
+    });
+  }
+
   public async removeAttachment(file: TFile, attachmentPath: string): Promise<MemoRecord> {
     const currentFile = this.requireFile(file);
     const original = await this.app.vault.read(currentFile);
@@ -365,7 +378,7 @@ export class MemoRepository {
         ? parsed.frontmatter.notebookId
         : "default",
       trashedAt: this.parseDate(parsed.frontmatter.trashedAt),
-      attachments: this.parseAttachments(parsed.frontmatter.attachments),
+      attachments: [...this.parseAttachments(parsed.frontmatter.attachments), ...wxBridgeAttachments(parsed.frontmatter, content)],
       frontmatter: parsed.frontmatter,
     };
   }

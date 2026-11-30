@@ -1,3 +1,4 @@
+import { originalThreshold } from "../services/WxBridgeOriginal";
 import { Menu, Platform } from "obsidian";
 import type { Component } from "obsidian";
 import { isMediaAttachment, type AttachmentService } from "../services/AttachmentService";
@@ -44,14 +45,33 @@ export class MemoAttachmentList {
       text.createSpan({ cls: "obsidian-memos-attachment__name", text: attachment.name });
       text.createSpan({ cls: "obsidian-memos-attachment__size", text: formatFileSize(attachment.size) });
     }
-    if (isMedia) {
+    if (isMedia && url) {
       item.createDiv({ cls: "obsidian-memos-attachment__caption", text: attachment.name });
     }
+    let ring: HTMLElement | undefined;
+    const progress = (percent: number): void => {
+      if (percent < 0) {
+        ring?.remove();
+        ring = undefined;
+        return;
+      }
+      ring ??= item.createSpan({ cls: "obsidian-memos-original-progress", attr: { role: "progressbar", "aria-label": "原文件接收进度", "aria-valuemin": "0", "aria-valuemax": "100" } });
+      ring.style.setProperty("--received", `${percent}%`);
+      ring.setAttr("aria-valuenow", String(percent));
+      ring.setText(`${percent}%`);
+    };
+    if (attachment.original) this.attachmentService.originals.observe(attachment.path, progress);
+    const openOriginal = (): void => {
+      if (!ring) void this.attachmentService.openOriginal(attachment, progress);
+    };
+    let held = false;
     this.owner.registerDomEvent(item, "click", (event: MouseEvent) => {
       event.stopPropagation();
-      void this.attachmentService.openAttachment(attachment);
+      if (held) { held = false; return; }
+      if (attachment.original) openOriginal();
+      else void this.attachmentService.openAttachment(attachment);
     });
-    this.owner.registerDomEvent(item, "contextmenu", (event: MouseEvent) => {
+    const showMenu = (event: MouseEvent): void => {
       event.preventDefault();
       event.stopPropagation();
       const isMobile = Boolean(Platform?.isMobile) || this.enableVideoThumbnails;
@@ -62,8 +82,33 @@ export class MemoAttachmentList {
         onShare: () => void this.attachmentService.shareAttachment(attachment),
         onDownload: () => void this.attachmentService.downloadAttachment(attachment),
         onRemove: () => void this.onRemove(attachment),
+        onOriginal: (attachment.size ?? 0) > originalThreshold ? openOriginal : undefined,
       });
+    };
+    let timer: number | undefined;
+    const cancelHold = (): void => { window.clearTimeout(timer); timer = undefined; };
+    this.owner.registerDomEvent(item, "contextmenu", (event: MouseEvent) => {
+      cancelHold();
+      if (held) { event.preventDefault(); event.stopPropagation(); return; }
+      showMenu(event);
     });
+    if ((attachment.size ?? 0) > originalThreshold && (Platform.isMobile || this.enableVideoThumbnails)) {
+      let x = 0, y = 0;
+      this.owner.registerDomEvent(item, "pointerdown", (event: PointerEvent) => {
+        held = false;
+        cancelHold();
+        if (event.pointerType !== "touch" || !event.isPrimary) return;
+        x = event.clientX;
+        y = event.clientY;
+        timer = window.setTimeout(() => { held = true; showMenu(event); }, 550);
+      });
+      this.owner.registerDomEvent(item, "pointermove", (event: PointerEvent) => {
+        if (Math.hypot(x - event.clientX, y - event.clientY) > 10) cancelHold();
+      });
+      this.owner.registerDomEvent(item, "pointerup", cancelHold);
+      this.owner.registerDomEvent(item, "pointercancel", cancelHold);
+      this.owner.register(cancelHold);
+    }
   }
 }
 
@@ -74,6 +119,7 @@ export interface AttachmentMenuActions {
   onShare: () => void;
   onDownload: () => void;
   onRemove: () => void;
+  onOriginal?: () => void;
 }
 
 export function openAttachmentContextMenu(event: MouseEvent, actions: AttachmentMenuActions): void {
@@ -89,6 +135,8 @@ export function openAttachmentContextMenu(event: MouseEvent, actions: Attachment
     menu.addItem((entry) => entry.setTitle("下载").setIcon("download").onClick(actions.onDownload));
     menu.addItem((entry) => entry.setTitle("删除").setIcon("trash-2").onClick(actions.onRemove));
   }
+  const original = actions.onOriginal;
+  if (original) menu.addItem(entry => entry.setTitle("原文件").setIcon("file").onClick(original));
   menu.showAtMouseEvent(event);
 }
 

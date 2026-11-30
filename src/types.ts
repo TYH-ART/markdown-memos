@@ -36,6 +36,7 @@ export interface MemoAttachment {
   mime: string;
   size?: number;
   managed: boolean;
+  original?: { token: string; url: string };
 }
 
 export interface CreateMemoOptions {

@@ -1,3 +1,4 @@
+import { OriginalTransfers } from "./WxBridgeOriginal";
 import { App, FuzzySuggestModal, Menu, Modal, normalizePath, Notice, Platform, requestUrl, TFile, TFolder } from "obsidian";
 import type { MemoAttachment, ObsidianMemosSettings } from "../types";
 import { errorMessage, formatMemoBasename, normalizeMemoFolder } from "../utils";
@@ -34,6 +35,7 @@ function fnsHashContent(content: string): string {
 }
 
 export class AttachmentService {
+  public readonly originals = new OriginalTransfers();
   public constructor(
     private readonly app: App,
     private readonly repository: MemoRepository,
@@ -175,6 +177,10 @@ export class AttachmentService {
   }
 
   private async readAttachmentBinary(attachment: MemoAttachment): Promise<ArrayBuffer | undefined> {
+    if (attachment.original) {
+      await this.originals.receive(this.app.vault.adapter, attachment);
+      return this.app.vault.adapter.readBinary(attachment.path);
+    }
     const file = this.resolveAttachmentFile(attachment);
     if (file) {
       return this.app.vault.readBinary(file);
@@ -201,7 +207,29 @@ export class AttachmentService {
     return this.fetchFromFastNoteSync(attachment);
   }
 
+  public async openOriginal(attachment: MemoAttachment, progress?: (p: number) => void): Promise<void> {
+    if (!attachment.original) return this.openAttachment(attachment);
+    try {
+      const adapter = this.app.vault.adapter;
+      await this.originals.receive(adapter, attachment, progress);
+      const url = adapter.getResourcePath(attachment.path);
+      if (attachment.mime.startsWith("image/")) {
+        this.previewImage(url, attachment.name);
+      } else if (attachment.mime.startsWith("video/")) {
+        const modal = new Modal(this.app);
+        modal.setTitle(attachment.name);
+        modal.contentEl.createEl("video", { cls: "obsidian-memos-original-video", attr: { src: url, controls: "", playsinline: "" } });
+        modal.open();
+      } else {
+        await this.downloadAttachment(attachment);
+      }
+    } catch (error) {
+      new Notice(`接收失败：${errorMessage(error)}`);
+    }
+  }
+
   public async openAttachment(attachment: MemoAttachment): Promise<void> {
+    if (attachment.original) return this.openOriginal(attachment);
     const file = this.resolveAttachmentFile(attachment);
     const isImage = attachment.mime.startsWith("image/") || inferMime(file?.name ?? attachment.name).startsWith("image/");
     if (!file) {
@@ -261,6 +289,7 @@ export class AttachmentService {
   }
 
   public getResourceUrl(attachment: MemoAttachment): string | undefined {
+    if (attachment.original) return undefined;
     const file = this.resolveAttachmentFile(attachment);
     if (file) return this.app.vault.getResourcePath(file);
     return this.getFastNoteSyncFileUrl(attachment.path, true);

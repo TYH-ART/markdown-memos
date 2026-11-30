@@ -1112,3 +1112,49 @@ test('Mobile CSS fixes collapsed composer height and disables transparent mirror
   assert.match(css, /\.obsidian-memos-view\.is-mobile textarea\.obsidian-memos-composer__input[\s\S]*?height:\s*70px;[\s\S]*?min-height:\s*70px;/);
   assert.match(css, /\.obsidian-memos-view\.is-mobile \.obsidian-memos-composer\.is-mobile-expanded textarea\.obsidian-memos-composer__input[\s\S]*?height:\s*104px;[\s\S]*?min-height:\s*104px;/);
 });
+
+test('WXbridge matches original links by token and excludes 20 MiB and smaller', () => {
+  const { wxBridgeAttachments, originalThreshold } = load('src/services/WxBridgeOriginal.ts', { obsidian: {} });
+  const tokens = ['a', 'b', 'c', 'd'].map(c => c.repeat(32));
+  const rows = tokens.map((token, i) => ({ token, name: 'sample.png', mime: 'image/png', size: originalThreshold + i }));
+  const meta = { source: 'wechat', wxbridgeDownloads: rows };
+  const content = tokens.slice(0, 3).reverse().map(t => `sample · [下载](<http://bridge/files/${t}>)`).join('\n');
+  assert.deepEqual(wxBridgeAttachments(meta, content).map(a => a.original.token), tokens.slice(1, 3));
+});
+
+test('Original reception shares a transfer, validates ranges, cleans partial data and reuses completed bytes', async () => {
+  const size = 2 * 1024 * 1024 + 7;
+  const files = new Map();
+  const adapter = {
+    exists: async p => files.has(p), mkdir: async p => files.set(p, 0),
+    stat: async p => files.has(p) ? { size: files.get(p) } : null,
+    writeBinary: async (p, b) => files.set(p, b.byteLength),
+    appendBinary: async (p, b) => files.set(p, files.get(p) + b.byteLength),
+    remove: async p => files.delete(p),
+    rename: async (p, q) => { files.set(q, files.get(p)); files.delete(p); },
+  };
+  let broken = true, count = 0;
+  const { OriginalTransfers } = load('src/services/WxBridgeOriginal.ts', { obsidian: {
+    requireApiVersion: () => true,
+    async requestUrl({ headers }) {
+      count++;
+      const [, start, end] = /bytes=(\d+)-(\d+)/.exec(headers.Range).map(Number);
+      return { status: 206, headers: { 'content-range': `bytes ${start}-${end}/${size}` },
+        arrayBuffer: new ArrayBuffer(end - start + 1 - Number(broken && start > 0)) };
+    },
+  } });
+  const transfers = new OriginalTransfers();
+  const attachment = { path: '.wxbridge-originals/test.bin', size, original: { url: 'http://bridge/files/test' } };
+  await assert.rejects(transfers.receive(adapter, attachment), /分段接收失败/);
+  assert.equal(files.has(attachment.path), false);
+  assert.equal(files.has(attachment.path + '.part'), false);
+  broken = false;
+  const progress = [];
+  const job = transfers.receive(adapter, attachment, value => progress.push(value));
+  assert.equal(transfers.receive(adapter, attachment), job);
+  await job;
+  assert.deepEqual(progress, [0, 49, 99, 100, -1]);
+  assert.equal(files.get(attachment.path), size);
+  await transfers.receive(adapter, attachment);
+  assert.equal(count, 5);
+});
