@@ -3029,3 +3029,10 @@ body .memos-floating-overlay .memos-floating-menu button.clickable-icon.memos-fl
   pointer-events: none;
 }
 .obsidian-memos-original-video { width: 100%; max-height: 72vh; }
+
+.obsidian-memos-video-cover { display: block; width: 100%; height: auto; }
+
+.obsidian-memos-view .obsidian-memos-card__display a.obsidian-memos-video-link {
+  color: var(--link-external-color);
+  text-decoration: underline;
+}

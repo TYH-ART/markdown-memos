@@ -50,7 +50,7 @@ function wxBridgeAttachments(meta, content) {
   for (const entry of meta.wxbridgeDownloads) {
     if (!entry || typeof entry !== "object") continue;
     const row = entry;
-    if (typeof row.token !== "string" || typeof row.name !== "string" || typeof row.size !== "number" || !Number.isSafeInteger(row.size) || row.size <= originalThreshold) continue;
+    if (typeof row.token !== "string" || typeof row.name !== "string" || typeof row.size !== "number" || !Number.isSafeInteger(row.size) || row.size <= 0 || row.size <= originalThreshold && !(typeof row.mime === "string" && row.mime.startsWith("video/"))) continue;
     const url = links.get(row.token);
     if (!url) continue;
     const ext = (_b = (_a = /\.[a-z0-9]{1,12}$/i.exec(row.name)) == null ? void 0 : _a[0]) != null ? _b : ".bin";
@@ -2429,7 +2429,7 @@ var MemoAttachmentList = class {
       this.renderAttachment(grid, attachment);
     }
   }
-  renderAttachment(container, attachment) {
+  renderAttachment(container, attachment, coverUrl) {
     var _a;
     const isMedia = isMediaAttachment(attachment.name, attachment.mime);
     const item = container.createDiv({
@@ -2437,7 +2437,10 @@ var MemoAttachmentList = class {
       attr: { role: "button", tabindex: "0", title: attachment.name }
     });
     const url = this.attachmentService.getResourceUrl(attachment);
-    if (attachment.mime.startsWith("image/") && url) {
+    if (coverUrl) {
+      item.createEl("img", { cls: "obsidian-memos-video-cover", attr: { src: coverUrl, alt: "\u89C6\u9891\u5C01\u9762" } });
+      item.createDiv({ cls: "obsidian-memos-attachment__caption", text: "\u25B6 \u64AD\u653E\u539F\u89C6\u9891" });
+    } else if (attachment.mime.startsWith("image/") && url) {
       item.createEl("img", { cls: "obsidian-memos-attachment__image", attr: { src: url, alt: attachment.name } });
     } else if (attachment.mime.startsWith("video/") && url) {
       const video = item.createEl("video", {
@@ -2471,6 +2474,11 @@ var MemoAttachmentList = class {
     const openOriginal = () => {
       if (!ring) void this.attachmentService.openOriginal(attachment, progress);
     };
+    this.owner.registerDomEvent(item, "keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      item.click();
+    });
     let held = false;
     this.owner.registerDomEvent(item, "click", (event) => {
       event.stopPropagation();
@@ -3011,7 +3019,7 @@ var MemoCard = class {
     this.unloadMarkdownChild();
   }
   async renderDisplay() {
-    var _a, _b, _c, _d, _e;
+    var _a, _b, _c, _d, _e, _f;
     (_a = this.stopSelection) == null ? void 0 : _a.call(this);
     if ((_c = (_b = this.options).isMobileLayout) == null ? void 0 : _c.call(_b)) this.stopSelection = bindMobileSelection(this.display);
     this.unloadMarkdownChild();
@@ -3023,6 +3031,11 @@ var MemoCard = class {
       this.renderTextWithTags(title, parts.title);
     }
     const content = this.display.createDiv({ cls: "obsidian-memos-card__content markdown-rendered" });
+    const list = new MemoAttachmentList(this.owner, this.options.attachmentService, (attachment) => this.removeAttachment(attachment), ((_e = (_d = this.options).isMobileLayout) == null ? void 0 : _e.call(_d)) === true);
+    const videos = this.memo.attachments.filter((attachment) => Boolean(attachment.original && attachment.mime.startsWith("video/")));
+    const byUrl = new Map(videos.map((a) => [a.original.url, a]));
+    const previewUrls = new Set(videos.map((a) => a.original.url.replace(/\/files\/([a-f0-9]{32})$/, "/preview/$1")));
+    let inlineVideo;
     if (!parts.body) {
       if (!parts.title) {
         content.createEl("p", { cls: "obsidian-memos-card__empty-content", text: "\uFF08\u7A7A Memo\uFF09" });
@@ -3031,9 +3044,37 @@ var MemoCard = class {
       this.markdownChild = new import_obsidian14.MarkdownRenderChild(content);
       this.owner.addChild(this.markdownChild);
       try {
-        await import_obsidian14.MarkdownRenderer.render(this.app, parts.body, content, this.memo.file.path, this.markdownChild);
+        let body = parts.body;
+        const covers = Array.from(body.matchAll(/^!\[视频封面\]\(<([^<>\n]+)>\)\s*$/gm));
+        const singleVideo = videos.length === 1 ? videos[0] : void 0;
+        const cover = covers.length === 1 && singleVideo ? covers[0] : void 0;
+        const file = cover && this.app.metadataCache.getFirstLinkpathDest(cover[1], this.memo.file.path);
+        if (cover && file && (singleVideo == null ? void 0 : singleVideo.original)) {
+          body = body.replace(cover[0].trimEnd(), () => `[\u64AD\u653E\u539F\u89C6\u9891](<${singleVideo.original.url}>)`);
+        }
+        await import_obsidian14.MarkdownRenderer.render(this.app, body, content, this.memo.file.path, this.markdownChild);
         for (const link of Array.from(content.querySelectorAll("a.external-link, a[href^='http:' i], a[href^='https:' i], a[href^='//'], a[href^='mailto:' i]"))) {
-          link.replaceWith(...Array.from(link.childNodes));
+          const href = (_f = link.getAttribute("href")) != null ? _f : "";
+          const video = byUrl.get(href);
+          if (video && link.textContent === "\u64AD\u653E\u539F\u89C6\u9891" && file && !inlineVideo) {
+            const host = content.createDiv({ cls: "obsidian-memos-attachments" });
+            const paragraph = link.parentElement;
+            if ((paragraph == null ? void 0 : paragraph.tagName) === "P" && paragraph.childNodes.length === 1) paragraph.replaceWith(host);
+            else link.replaceWith(host);
+            list.renderAttachment(host, video, this.app.vault.getResourcePath(file));
+            inlineVideo = video;
+          } else if (video && link.textContent === "\u4E0B\u8F7D\u539F\u89C6\u9891") {
+            link.classList.add("obsidian-memos-video-link");
+            this.markdownChild.registerDomEvent(link, "click", (event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              void this.options.attachmentService.downloadAttachment(video);
+            });
+          } else if (previewUrls.has(href) && link.textContent === "\u64AD\u653E\u538B\u7F29\u7248") {
+            link.classList.add("obsidian-memos-video-link");
+          } else {
+            link.replaceWith(...Array.from(link.childNodes));
+          }
         }
         this.highlightInlineTags(content);
       } catch (error) {
@@ -3042,10 +3083,7 @@ var MemoCard = class {
         content.createEl("pre", { text: parts.body });
       }
     }
-    new MemoAttachmentList(this.owner, this.options.attachmentService, (attachment) => this.removeAttachment(attachment), ((_e = (_d = this.options).isMobileLayout) == null ? void 0 : _e.call(_d)) === true).render(
-      this.display,
-      this.memo.attachments
-    );
+    list.render(this.display, this.memo.attachments.filter((a) => a !== inlineVideo));
   }
   async startEditing(tagToInsert, editTitle = false) {
     var _a, _b, _c, _d, _e;

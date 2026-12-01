@@ -180,6 +180,12 @@ export class MemoCard {
       this.renderTextWithTags(title, parts.title);
     }
     const content = this.display.createDiv({ cls: "obsidian-memos-card__content markdown-rendered" });
+    const list = new MemoAttachmentList(this.owner, this.options.attachmentService, (attachment) => this.removeAttachment(attachment), this.options.isMobileLayout?.() === true);
+    const videos = this.memo.attachments.filter((attachment): attachment is MemoAttachment & Required<Pick<MemoAttachment, "original">> =>
+      Boolean(attachment.original && attachment.mime.startsWith("video/")));
+    const byUrl = new Map(videos.map(a => [a.original.url, a]));
+    const previewUrls = new Set(videos.map(a => a.original.url.replace(/\/files\/([a-f0-9]{32})$/, "/preview/$1")));
+    let inlineVideo: MemoAttachment | undefined;
     if (!parts.body) {
       if (!parts.title) {
         content.createEl("p", { cls: "obsidian-memos-card__empty-content", text: "（空 Memo）" });
@@ -188,9 +194,37 @@ export class MemoCard {
       this.markdownChild = new MarkdownRenderChild(content);
       this.owner.addChild(this.markdownChild);
       try {
-        await MarkdownRenderer.render(this.app, parts.body, content, this.memo.file.path, this.markdownChild);
+        let body = parts.body;
+        const covers = Array.from(body.matchAll(/^!\[视频封面\]\(<([^<>\n]+)>\)\s*$/gm));
+        const singleVideo = videos.length === 1 ? videos[0] : undefined;
+        const cover = covers.length === 1 && singleVideo ? covers[0] : undefined;
+        const file = cover && this.app.metadataCache.getFirstLinkpathDest(cover[1], this.memo.file.path);
+        if (cover && file && singleVideo?.original) {
+          body = body.replace(cover[0].trimEnd(), () => `[播放原视频](<${singleVideo.original.url}>)`);
+        }
+        await MarkdownRenderer.render(this.app, body, content, this.memo.file.path, this.markdownChild);
         for (const link of Array.from(content.querySelectorAll("a.external-link, a[href^='http:' i], a[href^='https:' i], a[href^='//'], a[href^='mailto:' i]"))) {
-          link.replaceWith(...Array.from(link.childNodes));
+          const href = link.getAttribute("href") ?? "";
+          const video = byUrl.get(href);
+          if (video && link.textContent === "播放原视频" && file && !inlineVideo) {
+            const host = content.createDiv({ cls: "obsidian-memos-attachments" });
+            const paragraph = link.parentElement;
+            if (paragraph?.tagName === "P" && paragraph.childNodes.length === 1) paragraph.replaceWith(host);
+            else link.replaceWith(host);
+            list.renderAttachment(host, video, this.app.vault.getResourcePath(file));
+            inlineVideo = video;
+          } else if (video && link.textContent === "下载原视频") {
+            link.classList.add("obsidian-memos-video-link");
+            this.markdownChild.registerDomEvent(link as HTMLElement, "click", event => {
+              event.preventDefault();
+              event.stopPropagation();
+              void this.options.attachmentService.downloadAttachment(video);
+            });
+          } else if (previewUrls.has(href) && link.textContent === "播放压缩版") {
+            link.classList.add("obsidian-memos-video-link");
+          } else {
+            link.replaceWith(...Array.from(link.childNodes));
+          }
         }
         this.highlightInlineTags(content);
       } catch (error) {
@@ -200,10 +234,7 @@ export class MemoCard {
       }
     }
 
-    new MemoAttachmentList(this.owner, this.options.attachmentService, (attachment) => this.removeAttachment(attachment), this.options.isMobileLayout?.() === true).render(
-      this.display,
-      this.memo.attachments,
-    );
+    list.render(this.display, this.memo.attachments.filter(a => a !== inlineVideo));
   }
 
   private async startEditing(tagToInsert?: string, editTitle = false): Promise<void> {

@@ -14,7 +14,7 @@ export function wxBridgeAttachments(meta: MemoFrontmatter, content: string): Mem
     if (!entry || typeof entry !== "object") continue;
     const row = entry as Record<string, unknown>;
     if (typeof row.token !== "string" || typeof row.name !== "string" || typeof row.size !== "number"
-      || !Number.isSafeInteger(row.size) || row.size <= originalThreshold) continue;
+      || !Number.isSafeInteger(row.size) || row.size <= 0 || (row.size <= originalThreshold && !(typeof row.mime === "string" && row.mime.startsWith("video/")))) continue;
     const url = links.get(row.token);
     if (!url) continue;
     const ext = /\.[a-z0-9]{1,12}$/i.exec(row.name)?.[0] ?? ".bin";

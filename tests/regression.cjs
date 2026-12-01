@@ -1158,3 +1158,15 @@ test('Original reception shares a transfer, validates ranges, cleans partial dat
   await transfers.receive(adapter, attachment);
   assert.equal(count, 5);
 });
+
+test('A small archived WXbridge video remains playable while its cover, preview and original stay distinct', () => {
+  const { wxBridgeAttachments } = load('src/services/WxBridgeOriginal.ts', { obsidian: {} });
+  const token = 'c'.repeat(32);
+  const url = `http://bridge/files/${token}`;
+  const body = `![视频封面](<_attachments/cover-test.jpg>)\n\n**▶ 视频** · sample.mp4 · [播放压缩版](<http://bridge/preview/${token}>) · [下载原视频](<${url}>)`;
+  const meta = { source: 'wechat', wxbridgeDownloads: [{ name: 'sample.mp4', mime: 'video/mp4', size: 6348164, token }] };
+  const [video] = wxBridgeAttachments(meta, body);
+  assert.equal(video.original.url, url);
+  assert.equal(video.mime, 'video/mp4');
+  assert.equal(video.size, 6348164);
+});

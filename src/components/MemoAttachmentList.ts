@@ -23,14 +23,17 @@ export class MemoAttachmentList {
     }
   }
 
-  private renderAttachment(container: HTMLElement, attachment: MemoAttachment): void {
+  public renderAttachment(container: HTMLElement, attachment: MemoAttachment, coverUrl?: string): void {
     const isMedia = isMediaAttachment(attachment.name, attachment.mime);
     const item = container.createDiv({
       cls: `obsidian-memos-attachment${isMedia ? " is-media" : ""}`,
       attr: { role: "button", tabindex: "0", title: attachment.name },
     });
     const url = this.attachmentService.getResourceUrl(attachment);
-    if (attachment.mime.startsWith("image/") && url) {
+    if (coverUrl) {
+      item.createEl("img", { cls: "obsidian-memos-video-cover", attr: { src: coverUrl, alt: "视频封面" } });
+      item.createDiv({ cls: "obsidian-memos-attachment__caption", text: "▶ 播放原视频" });
+    } else if (attachment.mime.startsWith("image/") && url) {
       item.createEl("img", { cls: "obsidian-memos-attachment__image", attr: { src: url, alt: attachment.name } });
     } else if (attachment.mime.startsWith("video/") && url) {
       const video = item.createEl("video", {
@@ -64,6 +67,11 @@ export class MemoAttachmentList {
     const openOriginal = (): void => {
       if (!ring) void this.attachmentService.openOriginal(attachment, progress);
     };
+    this.owner.registerDomEvent(item, "keydown", (event: KeyboardEvent) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      item.click();
+    });
     let held = false;
     this.owner.registerDomEvent(item, "click", (event: MouseEvent) => {
       event.stopPropagation();
