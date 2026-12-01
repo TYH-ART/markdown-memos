@@ -756,9 +756,7 @@ function setDownloadFolder(app, folder) {
   var _a;
   (_a = app.saveLocalStorage) == null ? void 0 : _a.call(app, downloadKey, folder.trim());
 }
-async function askDesktopPath(app, suggested) {
-  if (!import_obsidian6.Platform.isDesktop || !import_obsidian6.Platform.isDesktopApp) return;
-  const path = await Promise.resolve().then(() => __toESM(require("path")));
+async function askDesktopPath(app, suggested, path) {
   return new Promise((resolve) => {
     const modal = new import_obsidian6.Modal(app);
     modal.setTitle("\u9009\u62E9\u4E0B\u8F7D\u4F4D\u7F6E");
@@ -776,11 +774,8 @@ async function askDesktopPath(app, suggested) {
     modal.open();
   });
 }
-async function writeDesktopFile(app, folder, name, bytes) {
+async function writeDesktopFile(app, folder, name, bytes, fs, path, home) {
   var _a;
-  if (!import_obsidian6.Platform.isDesktop || !import_obsidian6.Platform.isDesktopApp) return;
-  const fs = await Promise.resolve().then(() => __toESM(require("fs/promises")));
-  const path = await Promise.resolve().then(() => __toESM(require("path")));
   if (folder) {
     if (!path.isAbsolute(folder)) throw new Error("\u8BF7\u5728\u63D2\u4EF6\u8BBE\u7F6E\u4E2D\u586B\u5199\u7EDD\u5BF9\u4E0B\u8F7D\u8DEF\u5F84");
     await fs.mkdir(folder, { recursive: true });
@@ -810,8 +805,7 @@ async function writeDesktopFile(app, folder, name, bytes) {
       new import_obsidian6.Notice(`\u5DF2\u4E0B\u8F7D\uFF1A${handle.name}`);
       return;
     }
-    const os = await Promise.resolve().then(() => __toESM(require("os")));
-    dest = await askDesktopPath(app, path.join(os.homedir(), name));
+    dest = await askDesktopPath(app, path.join(home, name), path);
   }
   if (dest) await fs.writeFile(dest, bytes, { flag: dialog ? "w" : "wx" });
   return dest;
@@ -870,9 +864,9 @@ async function exportBinaryFile(app, data, name, mime) {
   name = name.replace(/[\\/:*?"<>|]/g, "-").replace(/^[.]+$|[. ]+$/g, "") || "attachment";
   if (import_obsidian6.Platform.isDesktop && import_obsidian6.Platform.isDesktopApp) {
     const bytes = new Uint8Array(data);
-    const dest = await writeDesktopFile(app, folder, name, bytes);
+    const [fs, path, os] = await Promise.all([Promise.resolve().then(() => __toESM(require("fs/promises"))), Promise.resolve().then(() => __toESM(require("path"))), Promise.resolve().then(() => __toESM(require("os")))]);
+    const dest = await writeDesktopFile(app, folder, name, bytes, fs, path, os.homedir());
     if (!dest) return;
-    const fs = await Promise.resolve().then(() => __toESM(require("fs/promises")));
     const saved = await fs.readFile(dest);
     if (saved.length !== bytes.length || !saved.every((byte, index) => byte === bytes[index])) {
       throw new Error("\u5BFC\u51FA\u6587\u4EF6\u6821\u9A8C\u5931\u8D25\uFF0C\u8BF7\u91CD\u65B0\u4E0B\u8F7D");
@@ -911,12 +905,6 @@ async function exportBinaryFile(app, data, name, mime) {
 function getMobileFilePlugins() {
   var _a;
   return (_a = window.Capacitor) == null ? void 0 : _a.Plugins;
-}
-function isAndroidDevice() {
-  var _a;
-  if ((_a = import_obsidian6.Platform) == null ? void 0 : _a.isAndroidApp) return true;
-  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
-  return /android/i.test(ua);
 }
 function isShareCanceled(error) {
   return error instanceof Error && (error.name === "AbortError" || /cancel/i.test(error.message));
@@ -1048,18 +1036,18 @@ async function saveMediaToGallery(app, data, name, mime) {
   const isVideo = mime.startsWith("video/");
   const plugins = getMobileFilePlugins();
   if ((plugins == null ? void 0 : plugins.Filesystem) && plugins.Media) {
-    const saveFn = isVideo ? plugins.Media.saveVideo : plugins.Media.savePhoto;
-    if (typeof saveFn === "function") {
+    const method = isVideo ? "saveVideo" : "savePhoto";
+    if (typeof plugins.Media[method] === "function") {
       try {
         const uri = await writeCacheFile(plugins, data, cacheShareFilename(safeName, mime));
-        await saveFn({ path: uri });
+        await plugins.Media[method]({ path: uri });
         new import_obsidian6.Notice("\u5DF2\u4FDD\u5B58\u5230\u76F8\u518C");
         return;
       } catch (e) {
       }
     }
   }
-  if (isAndroidDevice() && (plugins == null ? void 0 : plugins.Filesystem)) {
+  if (import_obsidian6.Platform.isAndroidApp && (plugins == null ? void 0 : plugins.Filesystem)) {
     try {
       const destPath = await uniqueExternalPath(plugins, "DCIM/MarkdownMemos", safeName);
       await plugins.Filesystem.writeFile({

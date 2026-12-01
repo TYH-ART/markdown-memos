@@ -26,9 +26,7 @@ export function setDownloadFolder(app: App, folder: string): void {
   app.saveLocalStorage?.(downloadKey, folder.trim());
 }
 
-async function askDesktopPath(app: App, suggested: string): Promise<string | undefined> {
-  if (!Platform.isDesktop || !Platform.isDesktopApp) return;
-  const path = await import("path");
+async function askDesktopPath(app: App, suggested: string, path: typeof import("path")): Promise<string | undefined> {
   return new Promise(resolve => {
     const modal = new Modal(app);
     modal.setTitle("选择下载位置");
@@ -44,10 +42,8 @@ async function askDesktopPath(app: App, suggested: string): Promise<string | und
   });
 }
 
-async function writeDesktopFile(app: App, folder: string, name: string, bytes: Uint8Array): Promise<string | undefined> {
-  if (!Platform.isDesktop || !Platform.isDesktopApp) return;
-  const fs = await import("fs/promises");
-  const path = await import("path");
+async function writeDesktopFile(app: App, folder: string, name: string, bytes: Uint8Array,
+  fs: typeof import("fs/promises"), path: typeof import("path"), home: string): Promise<string | undefined> {
   if (folder) {
     if (!path.isAbsolute(folder)) throw new Error("请在插件设置中填写绝对下载路径");
     await fs.mkdir(folder, { recursive: true });
@@ -79,8 +75,7 @@ async function writeDesktopFile(app: App, folder: string, name: string, bytes: U
       new Notice(`已下载：${handle.name}`);
       return;
     }
-    const os = await import("os");
-    dest = await askDesktopPath(app, path.join(os.homedir(), name));
+    dest = await askDesktopPath(app, path.join(home, name), path);
   }
   if (dest) await fs.writeFile(dest, bytes, { flag: dialog ? "w" : "wx" });
   return dest;
@@ -136,9 +131,9 @@ export async function exportBinaryFile(app: App, data: ArrayBuffer, name: string
   name = name.replace(/[\\/:*?"<>|]/g, "-").replace(/^[.]+$|[. ]+$/g, "") || "attachment";
   if (Platform.isDesktop && Platform.isDesktopApp) {
     const bytes = new Uint8Array(data);
-    const dest = await writeDesktopFile(app, folder, name, bytes);
+    const [fs, path, os] = await Promise.all([import("fs/promises"), import("path"), import("os")]);
+    const dest = await writeDesktopFile(app, folder, name, bytes, fs, path, os.homedir());
     if (!dest) return;
-    const fs = await import("fs/promises");
     const saved = await fs.readFile(dest);
     if (saved.length !== bytes.length || !saved.every((byte, index) => byte === bytes[index])) {
       throw new Error("导出文件校验失败，请重新下载");
@@ -180,12 +175,6 @@ export async function exportBinaryFile(app: App, data: ArrayBuffer, name: string
 
 function getMobileFilePlugins(): MobileFilePlugins | undefined {
   return (window as Window & { Capacitor?: { Plugins?: MobileFilePlugins } }).Capacitor?.Plugins;
-}
-
-function isAndroidDevice(): boolean {
-  if (Platform?.isAndroidApp) return true;
-  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
-  return /android/i.test(ua);
 }
 
 function isShareCanceled(error: unknown): boolean {
@@ -335,11 +324,11 @@ export async function saveMediaToGallery(app: App, data: ArrayBuffer, name: stri
   const plugins = getMobileFilePlugins();
 
   if (plugins?.Filesystem && plugins.Media) {
-    const saveFn = isVideo ? plugins.Media.saveVideo : plugins.Media.savePhoto;
-    if (typeof saveFn === "function") {
+    const method = isVideo ? "saveVideo" : "savePhoto";
+    if (typeof plugins.Media[method] === "function") {
       try {
         const uri = await writeCacheFile(plugins, data, cacheShareFilename(safeName, mime));
-        await saveFn({ path: uri });
+        await plugins.Media[method]({ path: uri });
         new Notice("已保存到相册");
         return;
       } catch {
@@ -348,7 +337,7 @@ export async function saveMediaToGallery(app: App, data: ArrayBuffer, name: stri
     }
   }
 
-  if (isAndroidDevice() && plugins?.Filesystem) {
+  if (Platform.isAndroidApp && plugins?.Filesystem) {
     try {
       const destPath = await uniqueExternalPath(plugins, "DCIM/MarkdownMemos", safeName);
       await plugins.Filesystem.writeFile({
