@@ -1,6 +1,6 @@
 {
   "name": "markdown-memos",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "A Memos-style quick capture view backed by one Markdown file per memo.",
   "main": "main.js",
   "scripts": {

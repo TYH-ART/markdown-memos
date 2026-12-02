@@ -1196,3 +1196,50 @@ test('Mobile WXbridge reading view displays the archive title and joins transcri
   const modern = mobileVideoNote({ ...memo, frontmatter: { wxbridgeVideos: [{}] }, content: '新标题\n\n![[video.mp4|320]]\n\n<!-- wxbridge-transcript:start -->\n[00:01] 开始\n[00:02] 结束\n<!-- wxbridge-transcript:end -->' });
   assert.equal(modern.body, '![[video.mp4|320]]\n\n开始，结束。');
 });
+
+test('Uploaded, linked and cached WXbridge videos use the same mobile playback controls', async () => {
+  const platform = { isMobileApp: true, isMobile: true };
+  const overrides = { obsidian: { Platform: platform, FuzzySuggestModal: class {}, Modal: class {} } };
+  const { MemoAttachmentList } = load('src/components/MemoAttachmentList.ts', overrides);
+  const { MemoComposer } = load('src/components/MemoComposer.ts', overrides);
+  class El extends EventTarget {
+    constructor(tag, opts = {}) { super(); this.tag = tag; this.attrs = { ...opts.attr }; this.children = []; }
+    createEl(tag, opts) { const el = new El(tag, opts); this.children.push(el); return el; }
+    createDiv(opts) { return this.createEl('div', opts); }
+    createSpan(opts) { return this.createEl('span', opts); }
+    empty() { this.children = []; }
+    addClass() {} toggleClass() {}
+    removeAttribute(key) { delete this.attrs[key]; }
+  }
+  let opens = 0;
+  const svc = { getResourceUrl: a => a.original ? undefined : 'vault://video',
+    mobileVideoUrl: async () => 'cached://video', originals: { observe() {} }, openAttachment: () => opens++ };
+  const list = new MemoAttachmentList({ registerDomEvent: (el, event, fn) => el.addEventListener(event, fn), register() {} }, svc, async () => {});
+  const verifyPlayer = (host, src) => {
+    const [item] = host.children;
+    assert.equal(item.children.length, 1);
+    assert.equal(item.children[0].tag, 'video');
+    assert.deepEqual(item.children[0].attrs, { src, controls: '', playsinline: '', preload: 'metadata', 'aria-label': 'clip.mp4' });
+    item.dispatchEvent(new Event('click'));
+    assert.equal(opens, 0);
+  };
+  for (const original of [undefined, { token: 'abc' }]) {
+    const host = new El('div');
+    list.renderAttachment(host, { name: 'clip.mp4', mime: original ? 'video/mp4' : 'application/octet-stream', path: 'clip.mp4', original });
+    await Promise.resolve();
+    verifyPlayer(host, original ? 'cached://video' : 'vault://video');
+  }
+  for (const kind of ['external', 'vault']) {
+    const pendingHost = new El('div');
+    MemoComposer.prototype.renderPendingAttachments.call({ pendingHost, attachmentService: svc,
+      pendingAttachments: [{ kind, name: 'clip.mp4', file: { path: 'clip.mp4' }, mime: 'video/mp4', previewUrl: 'blob:video' }],
+      openPendingAttachment() { opens++; } });
+    verifyPlayer(pendingHost, kind === 'external' ? 'blob:video' : 'vault://video');
+  }
+  platform.isMobileApp = false;
+  const host = new El('div');
+  list.renderAttachment(host, { path: 'clip.mp4', name: 'clip.mp4', mime: 'video/mp4' });
+  assert.equal(host.children[0].children[0].attrs.muted, 'true');
+  host.children[0].dispatchEvent(new Event('click'));
+  assert.equal(opens, 1);
+});

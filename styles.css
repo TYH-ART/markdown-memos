@@ -3036,3 +3036,25 @@ body .memos-floating-overlay .memos-floating-menu button.clickable-icon.memos-fl
   color: var(--link-external-color);
   text-decoration: underline;
 }
+
+.obsidian-memos-view .obsidian-memos-mobile-video {
+  display: block;
+  width: min(320px, 100%);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: auto;
+}
+
+.obsidian-memos-view .obsidian-memos-mobile-video > video {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 240px;
+  object-fit: contain;
+}
+
+.obsidian-memos-mobile-video > video:fullscreen {
+  max-height: none;
+  height: 100%;
+}

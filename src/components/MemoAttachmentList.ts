@@ -1,3 +1,4 @@
+import { isMobileVideo, mountMobileVideo } from "./MobileVideoPlayer";
 import { originalThreshold } from "../services/WxBridgeOriginal";
 import { errorMessage } from "../utils";
 import { Menu, Notice, Platform } from "obsidian";
@@ -31,7 +32,11 @@ export class MemoAttachmentList {
       attr: { role: "button", tabindex: "0", title: attachment.name },
     });
     const url = this.attachmentService.getResourceUrl(attachment);
-    if (coverUrl) {
+    const inline = isMobileVideo(attachment.name, attachment.mime);
+    let player: HTMLVideoElement | undefined;
+    if (inline && url) {
+      player = mountMobileVideo(item, url, attachment.name);
+    } else if (coverUrl) {
       item.createEl("img", { cls: "obsidian-memos-video-cover", attr: { src: coverUrl, alt: "视频封面" } });
       item.createDiv({ cls: "obsidian-memos-attachment__caption", text: "▶ 播放原视频" });
     } else if (attachment.mime.startsWith("image/") && url) {
@@ -49,7 +54,7 @@ export class MemoAttachmentList {
       text.createSpan({ cls: "obsidian-memos-attachment__name", text: attachment.name });
       text.createSpan({ cls: "obsidian-memos-attachment__size", text: formatFileSize(attachment.size) });
     }
-    if (isMedia && url) {
+    if (isMedia && url && !player) {
       item.createDiv({ cls: "obsidian-memos-attachment__caption", text: attachment.name });
     }
     let ring: HTMLElement | undefined;
@@ -65,24 +70,21 @@ export class MemoAttachmentList {
       ring.setText(`${percent}%`);
     };
     if (attachment.original) this.attachmentService.originals.observe(attachment.path, progress);
-    const inline = Platform.isMobileApp && !!attachment.original && attachment.mime.startsWith("video/");
     const showVideo = async (receive: boolean): Promise<void> => {
       try {
         const src = await this.attachmentService.mobileVideoUrl(attachment, receive, progress);
-        if (!src || item.querySelector("video")) return;
-        item.empty();
-        item.removeAttribute("role");
-        item.removeAttribute("tabindex");
-        const player = item.createEl("video", { cls: "obsidian-memos-original-video", attr: { src, controls: "", playsinline: "", preload: "metadata" } });
+        if (!src) return;
+        player ??= mountMobileVideo(item, src, attachment.name);
         if (receive) await player.play().catch(() => undefined);
       } catch (error) {
         if (receive) new Notice(`接收失败：${errorMessage(error)}`);
       }
     };
-    if (inline) void showVideo(false);
+    if (inline && attachment.original) void showVideo(false);
     const openOriginal = (): void => {
       if (ring) return;
-      if (inline) void showVideo(true);
+      if (player) void player.play().catch(() => undefined);
+      else if (inline && attachment.original) void showVideo(true);
       else void this.attachmentService.openOriginal(attachment, progress);
     };
     this.owner.registerDomEvent(item, "keydown", (event: KeyboardEvent) => {
@@ -95,7 +97,7 @@ export class MemoAttachmentList {
     this.owner.registerDomEvent(item, "click", (event: MouseEvent) => {
       event.stopPropagation();
       if (held) { held = false; return; }
-      if (inline && item.querySelector("video")) return;
+      if (player) return;
       if (attachment.original) openOriginal();
       else void this.attachmentService.openAttachment(attachment);
     });
@@ -120,7 +122,7 @@ export class MemoAttachmentList {
       if (held) { event.preventDefault(); event.stopPropagation(); return; }
       showMenu(event);
     });
-    if ((attachment.size ?? 0) > originalThreshold && (Platform.isMobile || this.enableVideoThumbnails)) {
+    if ((inline || (attachment.size ?? 0) > originalThreshold) && (Platform.isMobile || this.enableVideoThumbnails)) {
       let x = 0, y = 0;
       this.owner.registerDomEvent(item, "pointerdown", (event: PointerEvent) => {
         held = false;

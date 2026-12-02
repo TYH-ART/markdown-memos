@@ -6,6 +6,7 @@ import { type MobileUploadSource, getDesktopUploadPath } from "../services/Uploa
 import type { MemoRepository } from "../services/MemoRepository";
 import type { MemoRecord, MemoType } from "../types";
 import { errorMessage, joinMemoContent } from "../utils";
+import { isMobileVideo, mountMobileVideo } from "./MobileVideoPlayer";
 import { openAttachmentContextMenu, prepareVideoThumbnail } from "./MemoAttachmentList";
 import { createTagSuggestionControl } from "./TagSuggestionControl";
 import { openTextEditingMenu } from "./TextEditingMenu";
@@ -330,7 +331,7 @@ export class MemoComposer {
         name: file.name,
         mime,
         size: file.size,
-        previewUrl: mime.startsWith("image/") || mime.startsWith("video/") ? URL.createObjectURL(file) : undefined,
+        previewUrl: mime.startsWith("image/") || mime.startsWith("video/") || isMobileVideo(file.name, mime) ? URL.createObjectURL(file) : undefined,
       });
     }
     this.renderPendingAttachments();
@@ -354,7 +355,10 @@ export class MemoComposer {
       const url = attachment.kind === "external"
         ? attachment.previewUrl
         : this.attachmentService?.getResourceUrl({ path: attachment.file.path, name: attachment.name, mime: attachment.mime, size: attachment.size, managed: false });
-      if (attachment.mime.startsWith("image/") && url) {
+      const inline = Boolean(url) && isMobileVideo(attachment.name, attachment.mime);
+      if (inline && url) {
+        mountMobileVideo(item, url, attachment.name);
+      } else if (attachment.mime.startsWith("image/") && url) {
         item.createEl("img", { attr: { src: url, alt: attachment.name } });
       } else if (attachment.mime.startsWith("video/") && url) {
         const video = item.createEl("video", { attr: { src: url, preload: "auto", muted: "true", playsinline: "true" } });
@@ -362,10 +366,10 @@ export class MemoComposer {
       } else {
         item.createSpan({ cls: "obsidian-memos-composer__attachment-icon", text: attachment.mime.startsWith("audio/") ? "🎵" : "📄" });
       }
-      item.createSpan({ cls: "obsidian-memos-composer__attachment-name", text: attachment.name });
+      if (!inline) item.createSpan({ cls: "obsidian-memos-composer__attachment-name", text: attachment.name });
       item.addEventListener("click", (event: MouseEvent) => {
         event.stopPropagation();
-        void this.openPendingAttachment(attachment);
+        if (!inline) void this.openPendingAttachment(attachment);
       });
       item.addEventListener("contextmenu", (event: MouseEvent) => {
         event.preventDefault();
