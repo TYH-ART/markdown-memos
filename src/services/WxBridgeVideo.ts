@@ -61,27 +61,38 @@ export async function requestBridgeVideo(adapter: DataAdapter, memoFolder: strin
 }
 
 export class BridgeVideoFiles {
-  private readonly active = new Map<string, Promise<string | undefined>>();
+  private readonly active = new Map<string, Promise<string>>();
 
-  public async localPath(adapter: DataAdapter, video: BridgeVideo): Promise<string | undefined> {
+  public async localPath(adapter: DataAdapter, video: BridgeVideo, onProgress?: (percent: number) => void): Promise<string | undefined> {
     if (!video.path) return;
     const file = await adapter.stat(video.path);
     if (file?.type === "file" && file.size && (!video.size || video.size === file.size)) return video.path;
-    if (!video.parts || !video.size) return;
-    const existing = this.active.get(video.path);
-    if (existing) return existing;
-    const assembly = this.assemble(adapter, video, video.parts, video.size).finally(() => this.active.delete(video.path));
-    this.active.set(video.path, assembly);
-    return assembly;
-  }
-
-  private async assemble(adapter: DataAdapter, video: BridgeVideo, parts: string[], size: number): Promise<string | undefined> {
+    const size = video.size;
+    if (!size) return;
+    const fileBytes = file?.type === "file" && file.size < size ? file.size : 0;
+    const parts = video.parts;
+    if (!parts) {
+      onProgress?.(Math.floor(100 * fileBytes / size));
+      return;
+    }
     const folder = ".wxbridge-originals";
     const cached = folder + "/" + video.token + "." + video.path.split(".").pop();
     if ((await adapter.stat(cached))?.size === size) return cached;
     const paths = parts.map(hash => video.path + ".parts/" + hash + ".bin");
     const stats = await Promise.all(paths.map(path => adapter.stat(path)));
-    if (stats.some(s => !s || !s.size) || stats.reduce((n, s) => n + (s?.size ?? 0), 0) !== size) return;
+    const partBytes = stats.reduce((n, stat) => n + (stat?.type === "file" ? stat.size : 0), 0);
+    // The single file and the parts are alternative copies of the same video.
+    onProgress?.(Math.min(99, Math.floor(100 * Math.max(fileBytes, partBytes) / size)));
+    if (partBytes !== size || stats.some(stat => stat?.type !== "file" || !stat.size)) return;
+    let assembly = this.active.get(video.path);
+    if (!assembly) {
+      assembly = this.assemble(adapter, folder, cached, paths, parts, size).finally(() => this.active.delete(video.path));
+      this.active.set(video.path, assembly);
+    }
+    return assembly;
+  }
+
+  private async assemble(adapter: DataAdapter, folder: string, cached: string, paths: string[], parts: string[], size: number): Promise<string> {
     await ensureDirectory(adapter, folder);
     await excludeFromAndroidGallery(adapter, folder);
     const temp = cached + ".assembling";

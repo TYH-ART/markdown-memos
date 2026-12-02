@@ -1209,6 +1209,9 @@ test('Uploaded, linked and cached WXbridge videos use the same mobile playback c
     createSpan(opts) { return this.createEl('span', opts); }
     empty() { this.children = []; }
     addClass() {} toggleClass() {}
+    setAttr(key, value) { this.attrs[key] = value; }
+    async play() { this.paused = false; this.dispatchEvent(new Event('play')); }
+    pause() { this.paused = true; this.dispatchEvent(new Event('pause')); }
     removeAttribute(key) { delete this.attrs[key]; }
   }
   let opens = 0;
@@ -1217,9 +1220,18 @@ test('Uploaded, linked and cached WXbridge videos use the same mobile playback c
   const list = new MemoAttachmentList({ registerDomEvent: (el, event, fn) => el.addEventListener(event, fn), register() {} }, svc, async () => {});
   const verifyPlayer = (host, src) => {
     const [item] = host.children;
-    assert.equal(item.children.length, 1);
+    assert.equal(item.children.length, 2);
     assert.equal(item.children[0].tag, 'video');
     assert.deepEqual(item.children[0].attrs, { src, controls: '', playsinline: '', preload: 'auto', 'aria-label': 'clip.mp4' });
+    const [player, toggle] = item.children;
+    player.paused = true;
+    assert.equal(toggle.attrs['aria-label'], '播放');
+    toggle.dispatchEvent(new Event('click'));
+    assert.equal(player.paused, false);
+    assert.equal(toggle.attrs['aria-label'], '暂停');
+    toggle.dispatchEvent(new Event('click'));
+    assert.equal(player.paused, true);
+    assert.equal(toggle.attrs['aria-label'], '播放');
     item.dispatchEvent(new Event('click'));
     assert.equal(opens, 0);
   };
@@ -1242,6 +1254,9 @@ test('Uploaded, linked and cached WXbridge videos use the same mobile playback c
   assert.equal(host.children[0].children[0].attrs.muted, 'true');
   host.children[0].dispatchEvent(new Event('click'));
   assert.equal(opens, 1);
+  const desktop = new El('div');
+  list.renderAttachment(desktop, { path: 'clip.mp4', name: 'clip.mp4', mime: 'video/mp4' }, undefined, true);
+  assert.deepEqual(desktop.children[0].children.map(el => el.tag), ['video']);
 });
 
 test('WXbridge pending and received videos replace only their generated embeds', () => {
@@ -1277,14 +1292,81 @@ test('out-of-order vault sync assembles verified video bytes without gallery wri
   const parts = chunks.map(c => createHash('sha256').update(c).digest('hex'));
   const files = new BridgeVideoFiles(), video = { token, path, parts, size: 6 };
   const put = (i, value) => data.set(path + '.parts/' + parts[i] + '.bin', value);
+  const progress = [];
+  const sample = v => files.localPath(adapter, v, p => progress.push(p));
+  assert.equal(await sample(video), undefined);
+  data.set(path, Buffer.from('ab'));
+  assert.equal(await sample({ ...video, parts: undefined }), undefined);
   put(1, chunks[1]);
-  assert.equal(await files.localPath(adapter, video), undefined);
+  assert.equal(await sample(video), undefined);
+  assert.deepEqual(progress, [0, 33, 50]);
   put(0, Buffer.from('xyz'));
-  await assert.rejects(files.localPath(adapter, video), /校验失败/);
+  await assert.rejects(sample(video), /校验失败/);
+  assert.equal(progress.at(-1), 99);
   put(0, chunks[0]);
   const results = await Promise.all([files.localPath(adapter, video), files.localPath(adapter, video)]);
   assert.equal(results[0], results[1]);
   assert.equal(data.get(results[0]).toString(), 'abcdef');
   assert(data.has('.wxbridge-originals/.nomedia'));
   assert(![...data.keys()].some(p => /DCIM|Pictures|Movies|assembling/.test(p)));
+});
+
+test('The cover switches from the receive arrow to a byte-based sector and then to an inline player', async () => {
+  let nextCheck;
+  const mocks = { obsidian: { Modal: class {}, FuzzySuggestModal: class {} }, window: { setTimeout: fn => { nextCheck = fn; } } };
+  const { MemoCard } = load('src/components/MemoCard.ts', mocks);
+  const { BridgeVideoFiles } = load('src/services/WxBridgeVideo.ts', mocks);
+  class Element extends EventTarget {
+    constructor(opts = {}) {
+      super();
+      this.children = [];
+      this.attrs = { ...opts.attr };
+      this.text = opts.text;
+      this.classes = new Set([opts.cls]);
+      this.style = { setProperty(k, v) { this[k] = v; } };
+    }
+    createEl(tag, opts) { const el = new Element(opts); el.tag = tag; this.children.push(el); return el; }
+    createSpan(opts) { return this.createEl('span', opts); }
+    setText(text) { this.text = text; }
+    setAttr(k, v) { this.attrs[k] = v; }
+    addClass(c) { this.classes.add(c); }
+    hasClass(c) { return this.classes.has(c); }
+    contains(el) { return this.children.includes(el); }
+    empty() { this.children = []; }
+  }
+  let bytes = 0, playback;
+  const paths = new Set();
+  const adapter = { exists: async path => paths.has(path), mkdir: async path => paths.add(path),
+    write: async path => paths.add(path), stat: async () => bytes ? { type: 'file', size: bytes } : null };
+  const service = { bridgeFiles: new BridgeVideoFiles(), requestPlayback: token => { playback = token; }, consumePlaybackRequest: () => false };
+  const card = { options: { attachmentService: service }, app: { vault: { adapter } }, memo: { file: { parent: { path: 'Memos' } }, attachments: [] } };
+  const video = { token: 'd'.repeat(32), path: '', size: 80 };
+  const host = new Element();
+  host.isConnected = true;
+  const list = { renderAttachment: (host, a) => host.createEl('video', { attr: { src: a.localPath } }) };
+  const render = () => MemoCard.prototype.renderBridgeVideo.call(card, host, list, video);
+  await render();
+  const [button] = host.children;
+  assert.equal(button.children[0].text, '↓');
+  button.dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(playback, video.token);
+  assert.equal(button.children[0].text, '0%');
+  host.empty();
+  video.path = 'Memos/_attachments/demo.mp4';
+  bytes = 20;
+  await render();
+  assert.equal(host.children.length, 1);
+  const [icon] = host.children[0].children;
+  assert.equal(icon.style['--received'], '25%');
+  bytes = 48;
+  nextCheck();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(icon.text, '60%');
+  assert.equal(icon.style['--received'], '60%');
+  bytes = video.size;
+  nextCheck();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(host.children.map(el => el.tag), ['video']);
+  assert.equal(host.children[0].attrs.src, video.path);
 });

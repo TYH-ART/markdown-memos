@@ -104,28 +104,36 @@ var BridgeVideoFiles = class {
   constructor() {
     this.active = /* @__PURE__ */ new Map();
   }
-  async localPath(adapter, video) {
+  async localPath(adapter, video, onProgress) {
+    var _a;
     if (!video.path) return;
     const file = await adapter.stat(video.path);
     if ((file == null ? void 0 : file.type) === "file" && file.size && (!video.size || video.size === file.size)) return video.path;
-    if (!video.parts || !video.size) return;
-    const existing = this.active.get(video.path);
-    if (existing) return existing;
-    const assembly = this.assemble(adapter, video, video.parts, video.size).finally(() => this.active.delete(video.path));
-    this.active.set(video.path, assembly);
-    return assembly;
-  }
-  async assemble(adapter, video, parts, size) {
-    var _a, _b;
+    const size = video.size;
+    if (!size) return;
+    const fileBytes = (file == null ? void 0 : file.type) === "file" && file.size < size ? file.size : 0;
+    const parts = video.parts;
+    if (!parts) {
+      onProgress == null ? void 0 : onProgress(Math.floor(100 * fileBytes / size));
+      return;
+    }
     const folder = ".wxbridge-originals";
     const cached = folder + "/" + video.token + "." + video.path.split(".").pop();
     if (((_a = await adapter.stat(cached)) == null ? void 0 : _a.size) === size) return cached;
     const paths = parts.map((hash) => video.path + ".parts/" + hash + ".bin");
     const stats = await Promise.all(paths.map((path) => adapter.stat(path)));
-    if (stats.some((s) => !s || !s.size) || stats.reduce((n, s) => {
-      var _a2;
-      return n + ((_a2 = s == null ? void 0 : s.size) != null ? _a2 : 0);
-    }, 0) !== size) return;
+    const partBytes = stats.reduce((n, stat) => n + ((stat == null ? void 0 : stat.type) === "file" ? stat.size : 0), 0);
+    onProgress == null ? void 0 : onProgress(Math.min(99, Math.floor(100 * Math.max(fileBytes, partBytes) / size)));
+    if (partBytes !== size || stats.some((stat) => (stat == null ? void 0 : stat.type) !== "file" || !stat.size)) return;
+    let assembly = this.active.get(video.path);
+    if (!assembly) {
+      assembly = this.assemble(adapter, folder, cached, paths, parts, size).finally(() => this.active.delete(video.path));
+      this.active.set(video.path, assembly);
+    }
+    return assembly;
+  }
+  async assemble(adapter, folder, cached, paths, parts, size) {
+    var _a;
     await ensureDirectory(adapter, folder);
     await excludeFromAndroidGallery(adapter, folder);
     const temp = cached + ".assembling";
@@ -142,7 +150,7 @@ var BridgeVideoFiles = class {
         offset += data.byteLength;
       }
       if (buffer) await adapter.writeBinary(temp, buffer.buffer);
-      if (((_b = await adapter.stat(temp)) == null ? void 0 : _b.size) !== size) throw new Error("\u89C6\u9891\u672A\u63A5\u6536\u5B8C\u6574");
+      if (((_a = await adapter.stat(temp)) == null ? void 0 : _a.size) !== size) throw new Error("\u89C6\u9891\u672A\u63A5\u6536\u5B8C\u6574");
       if (await adapter.exists(cached)) await adapter.remove(cached);
       await adapter.rename(temp, cached);
       return cached;
@@ -2684,6 +2692,22 @@ function mountMobileVideo(item, src, name, poster) {
   const player = item.createEl("video", {
     attr: { src, controls: "", playsinline: "", preload: poster ? "metadata" : "auto", ...poster ? { poster } : {}, "aria-label": name }
   });
+  if (import_obsidian13.Platform.isMobileApp) {
+    const toggle = item.createEl("button", { cls: "obsidian-memos-play-toggle", attr: { type: "button", "aria-label": "\u64AD\u653E" } });
+    const update = () => {
+      const playing = !player.paused && !player.ended;
+      toggle.toggleClass("is-playing", playing);
+      toggle.setAttr("aria-label", playing ? "\u6682\u505C" : "\u64AD\u653E");
+    };
+    player.addEventListener("play", update);
+    player.addEventListener("pause", update);
+    player.addEventListener("ended", update);
+    toggle.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (player.paused || player.ended) void player.play().catch(() => void 0);
+      else player.pause();
+    });
+  }
   if (!poster) prepareVideoThumbnail(player);
   return player;
 }
@@ -3381,51 +3405,67 @@ var MemoCard = class {
     list.render(this.display, this.memo.attachments.filter((a) => a !== inlineVideo && !bridge.some((v) => v.path === a.path)));
   }
   async renderBridgeVideo(host, list, video) {
-    var _a, _b, _c, _d, _e, _f;
+    var _a, _b, _c, _d;
     const service = this.options.attachmentService;
     const adapter = this.app.vault.adapter;
-    let local;
-    try {
-      local = await service.bridgeFiles.localPath(adapter, video);
-    } catch (error) {
-      new import_obsidian17.Notice(errorMessage(error));
-    }
-    if (local) {
+    const showPlayer = (local) => {
+      var _a2, _b2;
+      host.empty();
       const stored = this.memo.attachments.find((a) => a.path === video.path);
-      const name = (_a = video.path.split("/").pop()) != null ? _a : "\u89C6\u9891";
+      const name = (_a2 = video.path.split("/").pop()) != null ? _a2 : "\u89C6\u9891";
       const attachment = stored != null ? stored : { path: video.path, name, mime: inferMime(name), managed: true, size: video.size };
       list.renderAttachment(host, { ...attachment, localPath: local }, video.poster, true);
-      if (host.isConnected && service.consumePlaybackRequest(video.token)) void ((_b = host.querySelector("video")) == null ? void 0 : _b.play().catch(() => void 0));
-      return;
-    }
+      if (host.isConnected && service.consumePlaybackRequest(video.token)) void ((_b2 = host.querySelector("video")) == null ? void 0 : _b2.play().catch(() => void 0));
+    };
     const button = host.createEl("button", { cls: "obsidian-memos-receive-video", attr: { type: "button", "aria-label": "\u63A5\u6536\u89C6\u9891" } });
-    const w = (_c = video.width) != null ? _c : 320, h = (_d = video.height) != null ? _d : 180;
+    const w = (_a = video.width) != null ? _a : 320, h = (_b = video.height) != null ? _b : 180;
     const scale = Math.min(320 / w, 240 / h);
     button.style.width = Math.max(1, Math.round(w * scale)) + "px";
     button.style.aspectRatio = w + "/" + h;
     if (video.poster) button.createEl("img", { attr: { src: video.poster, alt: "" } });
-    button.createSpan({ cls: "obsidian-memos-receive-icon", text: "\u2193" });
+    const icon = button.createSpan({ cls: "obsidian-memos-receive-icon", text: "\u2193" });
     if (video.duration) button.createSpan({
       cls: "obsidian-memos-video-duration",
       text: Math.floor(video.duration / 60) + ":" + String(video.duration % 60).padStart(2, "0")
     });
-    const status = host.createDiv({ attr: { role: "status" } });
-    const folder = (_f = (_e = this.memo.file.parent) == null ? void 0 : _e.path) != null ? _f : this.repository.folder;
-    if (video.path || await adapter.exists(folder + "/_wxbridge_requests/" + video.token + ".md")) {
-      status.setText("\u6B63\u5728\u7B49\u5F85\u9644\u4EF6\u540C\u6B65");
-    }
-    this.owner.registerDomEvent(button, "click", (event) => {
+    const folder = (_d = (_c = this.memo.file.parent) == null ? void 0 : _c.path) != null ? _d : this.repository.folder;
+    const showProgress = (value) => {
+      icon.addClass("is-receiving");
+      icon.style.setProperty("--received", value + "%");
+      icon.setText(value + "%");
+      button.setAttr("aria-label", "\u63A5\u6536\u89C6\u9891 " + value + "%");
+    };
+    if (video.path) showProgress(0);
+    else if (await adapter.exists(folder + "/_wxbridge_requests/" + video.token + ".md")) showProgress(0);
+    const checkProgress = async () => {
+      if (!host.contains(button)) return;
+      try {
+        const local = await service.bridgeFiles.localPath(adapter, video, showProgress);
+        if (!host.contains(button)) return;
+        if (local) {
+          showPlayer(local);
+          return;
+        }
+        if (host.isConnected) window.setTimeout(() => {
+          if (host.isConnected) void checkProgress();
+        }, 1e3);
+      } catch (error) {
+        new import_obsidian17.Notice(errorMessage(error));
+      }
+    };
+    button.addEventListener("click", (event) => {
       event.stopPropagation();
       button.disabled = true;
       service.requestPlayback(video.token);
       void requestBridgeVideo(adapter, folder, video.token).then(() => {
-        status.setText("\u5DF2\u8BF7\u6C42\u63A5\u6536\uFF0C\u6B63\u5728\u7B49\u5F85\u9644\u4EF6\u540C\u6B65");
+        if (!icon.hasClass("is-receiving")) showProgress(0);
       }).catch((error) => {
-        status.setText("\u63A5\u6536\u8BF7\u6C42\u5931\u8D25\uFF1A" + errorMessage(error));
+        new import_obsidian17.Notice("\u63A5\u6536\u8BF7\u6C42\u5931\u8D25\uFF1A" + errorMessage(error));
       }).finally(() => {
         button.disabled = false;
       });
     });
+    if (video.path) await checkProgress();
   }
   async startEditing(tagToInsert, editTitle = false) {
     var _a, _b, _c, _d, _e;

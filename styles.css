@@ -3102,3 +3102,78 @@ body .memos-floating-overlay .memos-floating-menu button.clickable-icon.memos-fl
   width: auto;
   max-width: 100%;
 }
+
+.obsidian-memos-receive-icon.is-receiving {
+  background: conic-gradient(var(--interactive-accent) var(--received), #171717d9 0);
+  color: white;
+  text-shadow: 0 1px 2px #000;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.is-mobile .obsidian-memos-view button.obsidian-memos-receive-video,
+.is-mobile .obsidian-memos-view .obsidian-memos-mobile-video {
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.is-mobile .obsidian-memos-view .obsidian-memos-mobile-video {
+  position: relative;
+  width: fit-content;
+  max-width: min(320px, 100%);
+  min-height: 0;
+}
+
+.is-mobile .obsidian-memos-view .obsidian-memos-mobile-video > video:not(:fullscreen) {
+  border-radius: inherit;
+}
+
+/* Keep the native timeline, volume and fullscreen controls. */
+.is-mobile .obsidian-memos-mobile-video > video:not(:fullscreen)::-webkit-media-controls-overlay-play-button,
+.is-mobile .obsidian-memos-mobile-video > video:not(:fullscreen)::-webkit-media-controls-start-playback-button {
+  opacity: 0;
+}
+
+.is-mobile .obsidian-memos-view button.obsidian-memos-play-toggle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  min-width: 0;
+  min-height: 0;
+  max-width: 100%;
+  max-height: 100%;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  color: white;
+  filter: drop-shadow(0 1px 2px #111);
+}
+
+.obsidian-memos-play-toggle::before {
+  content: "";
+  width: 16px;
+  height: 18px;
+  background: currentColor;
+  clip-path: polygon(10% 0, 100% 50%, 10% 100%);
+}
+
+.obsidian-memos-play-toggle.is-playing::before {
+  clip-path: none;
+  background: linear-gradient(to right, currentColor 36%, transparent 36% 64%, currentColor 64%);
+}
+
+.obsidian-memos-play-toggle.is-playing:not(:focus-visible) {
+  animation: obsidian-memos-fade-pause 1.6s forwards;
+}
+
+@keyframes obsidian-memos-fade-pause {
+  0%, 75% { opacity: 1; }
+  100% { opacity: 0; }
+}

@@ -16,6 +16,22 @@ export function mountMobileVideo(item: HTMLElement, src: string, name: string, p
   const player = item.createEl("video", {
     attr: { src, controls: "", playsinline: "", preload: poster ? "metadata" : "auto", ...(poster ? { poster } : {}), "aria-label": name },
   });
+  if (Platform.isMobileApp) {
+    const toggle = item.createEl("button", { cls: "obsidian-memos-play-toggle", attr: { type: "button", "aria-label": "播放" } });
+    const update = (): void => {
+      const playing = !player.paused && !player.ended;
+      toggle.toggleClass("is-playing", playing);
+      toggle.setAttr("aria-label", playing ? "暂停" : "播放");
+    };
+    player.addEventListener("play", update);
+    player.addEventListener("pause", update);
+    player.addEventListener("ended", update);
+    toggle.addEventListener("click", event => {
+      event.stopPropagation();
+      if (player.paused || player.ended) void player.play().catch(() => undefined);
+      else player.pause();
+    });
+  }
   if (!poster) prepareVideoThumbnail(player);
   return player;
 }

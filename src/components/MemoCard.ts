@@ -262,40 +262,55 @@ export class MemoCard {
   private async renderBridgeVideo(host: HTMLElement, list: MemoAttachmentList, video: BridgeVideo): Promise<void> {
     const service = this.options.attachmentService;
     const adapter = this.app.vault.adapter;
-    let local: string | undefined;
-    try { local = await service.bridgeFiles.localPath(adapter, video); }
-    catch (error) { new Notice(errorMessage(error)); }
-    if (local) {
+    const showPlayer = (local: string): void => {
+      host.empty();
       const stored = this.memo.attachments.find(a => a.path === video.path);
       const name = video.path.split("/").pop() ?? "视频";
       const attachment = stored ?? { path: video.path, name, mime: inferMime(name), managed: true, size: video.size };
       list.renderAttachment(host, { ...attachment, localPath: local }, video.poster, true);
       if (host.isConnected && service.consumePlaybackRequest(video.token)) void host.querySelector("video")?.play().catch(() => undefined);
-      return;
-    }
+    };
     const button = host.createEl("button", { cls: "obsidian-memos-receive-video", attr: { type: "button", "aria-label": "接收视频" } });
     const w = video.width ?? 320, h = video.height ?? 180;
     const scale = Math.min(320 / w, 240 / h);
     button.style.width = Math.max(1, Math.round(w * scale)) + "px";
     button.style.aspectRatio = w + "/" + h;
     if (video.poster) button.createEl("img", { attr: { src: video.poster, alt: "" } });
-    button.createSpan({ cls: "obsidian-memos-receive-icon", text: "↓" });
+    const icon = button.createSpan({ cls: "obsidian-memos-receive-icon", text: "↓" });
     if (video.duration) button.createSpan({ cls: "obsidian-memos-video-duration",
       text: Math.floor(video.duration / 60) + ":" + String(video.duration % 60).padStart(2, "0") });
-    const status = host.createDiv({ attr: { role: "status" } });
     const folder = this.memo.file.parent?.path ?? this.repository.folder;
-    if (video.path || await adapter.exists(folder + "/_wxbridge_requests/" + video.token + ".md")) {
-      status.setText("正在等待附件同步");
-    }
-    this.owner.registerDomEvent(button, "click", event => {
+    const showProgress = (value: number): void => {
+      icon.addClass("is-receiving");
+      icon.style.setProperty("--received", value + "%");
+      icon.setText(value + "%");
+      button.setAttr("aria-label", "接收视频 " + value + "%");
+    };
+    if (video.path) showProgress(0);
+    else if (await adapter.exists(folder + "/_wxbridge_requests/" + video.token + ".md")) showProgress(0);
+
+    // Some sync adapters expose partial bytes before emitting a vault change.
+    const checkProgress = async (): Promise<void> => {
+      if (!host.contains(button)) return;
+      try {
+        const local = await service.bridgeFiles.localPath(adapter, video, showProgress);
+        if (!host.contains(button)) return;
+        if (local) { showPlayer(local); return; }
+        if (host.isConnected) window.setTimeout(() => {
+          if (host.isConnected) void checkProgress();
+        }, 1000);
+      } catch (error) { new Notice(errorMessage(error)); }
+    };
+    button.addEventListener("click", event => {
       event.stopPropagation();
       button.disabled = true;
       service.requestPlayback(video.token);
       void requestBridgeVideo(adapter, folder, video.token).then(() => {
-        status.setText("已请求接收，正在等待附件同步");
-      }).catch(error => { status.setText("接收请求失败：" + errorMessage(error)); })
+        if (!icon.hasClass("is-receiving")) showProgress(0);
+      }).catch(error => { new Notice("接收请求失败：" + errorMessage(error)); })
         .finally(() => { button.disabled = false; });
     });
+    if (video.path) await checkProgress();
   }
 
   private async startEditing(tagToInsert?: string, editTitle = false): Promise<void> {
