@@ -1219,7 +1219,7 @@ test('Uploaded, linked and cached WXbridge videos use the same mobile playback c
     const [item] = host.children;
     assert.equal(item.children.length, 1);
     assert.equal(item.children[0].tag, 'video');
-    assert.deepEqual(item.children[0].attrs, { src, controls: '', playsinline: '', preload: 'metadata', 'aria-label': 'clip.mp4' });
+    assert.deepEqual(item.children[0].attrs, { src, controls: '', playsinline: '', preload: 'auto', 'aria-label': 'clip.mp4' });
     item.dispatchEvent(new Event('click'));
     assert.equal(opens, 0);
   };
@@ -1242,4 +1242,49 @@ test('Uploaded, linked and cached WXbridge videos use the same mobile playback c
   assert.equal(host.children[0].children[0].attrs.muted, 'true');
   host.children[0].dispatchEvent(new Event('click'));
   assert.equal(opens, 1);
+});
+
+test('WXbridge pending and received videos replace only their generated embeds', () => {
+  const { bridgeVideos, withoutBridgeEmbed } = load('src/services/WxBridgeVideo.ts', { obsidian: {} });
+  const token = 'a'.repeat(32), path = 'Memos/_attachments/v.mp4';
+  const [v] = bridgeVideos({ source: 'wechat', wxbridgeVideos: [{ token, path, poster: 'YWJj', duration: 41 }] });
+  assert.equal(v.poster, 'data:image/jpeg;base64,YWJj');
+  for (const embed of ['![[Memos/_attachments/v.mp4|320]]',
+    '<iframe title="原位播放视频" src="http://unreachable.local/card/' + token + '#poster=abc"></iframe>',
+    '<!-- wxbridge-video:' + token + ' -->\n<img alt="视频封面" src="data:image/jpeg;base64,YWJj">']) {
+    assert.equal(withoutBridgeEmbed('说明\n' + embed + '\n![[other.mp4]]', v), '说明\n![[other.mp4]]');
+  }
+  assert.deepEqual(bridgeVideos({ source: 'wechat', wxbridgeVideos: [{ token, path: '../private.mp4' }] }), []);
+});
+
+test('out-of-order vault sync assembles verified video bytes without gallery writes or a bridge connection', async () => {
+  const { createHash } = require('node:crypto');
+  const { BridgeVideoFiles, requestBridgeVideo } = load('src/services/WxBridgeVideo.ts',
+    { obsidian: { requireApiVersion: () => true, Platform: { isAndroidApp: true } } });
+  const data = new Map(), path = 'Memos/_attachments/original-video-test.mp4', token = 'c'.repeat(32);
+  const adapter = {
+    stat: async p => data.has(p) ? { size: data.get(p).length, type: 'file' } : null,
+    exists: async p => data.has(p), mkdir: async p => data.set(p, Buffer.alloc(0)),
+    write: async (p, s) => data.set(p, Buffer.from(s)),
+    writeBinary: async (p, b) => data.set(p, Buffer.from(b)),
+    appendBinary: async (p, b) => data.set(p, Buffer.concat([data.get(p), Buffer.from(b)])),
+    readBinary: async p => Uint8Array.from(data.get(p)).buffer,
+    rename: async (a, b) => { data.set(b, data.get(a)); data.delete(a); }, remove: async p => data.delete(p),
+  };
+  await requestBridgeVideo(adapter, 'Memos', token);
+  assert(data.has('Memos/_wxbridge_requests/' + token + '.md'));
+  const chunks = ['abc', 'def'].map(s => Buffer.from(s));
+  const parts = chunks.map(c => createHash('sha256').update(c).digest('hex'));
+  const files = new BridgeVideoFiles(), video = { token, path, parts, size: 6 };
+  const put = (i, value) => data.set(path + '.parts/' + parts[i] + '.bin', value);
+  put(1, chunks[1]);
+  assert.equal(await files.localPath(adapter, video), undefined);
+  put(0, Buffer.from('xyz'));
+  await assert.rejects(files.localPath(adapter, video), /校验失败/);
+  put(0, chunks[0]);
+  const results = await Promise.all([files.localPath(adapter, video), files.localPath(adapter, video)]);
+  assert.equal(results[0], results[1]);
+  assert.equal(data.get(results[0]).toString(), 'abcdef');
+  assert(data.has('.wxbridge-originals/.nomedia'));
+  assert(![...data.keys()].some(p => /DCIM|Pictures|Movies|assembling/.test(p)));
 });

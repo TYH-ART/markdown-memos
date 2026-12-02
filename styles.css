@@ -3058,3 +3058,47 @@ body .memos-floating-overlay .memos-floating-menu button.clickable-icon.memos-fl
   max-height: none;
   height: 100%;
 }
+
+.obsidian-memos-view button.obsidian-memos-receive-video {
+  position: relative;
+  display: block;
+  max-width: 100%;
+  height: auto;
+  max-height: 240px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: #242424;
+  color: white;
+  cursor: pointer;
+}
+.obsidian-memos-receive-video img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.obsidian-memos-receive-icon {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 2px solid white;
+  border-radius: 50%;
+  background: #0007;
+  font-size: 23px;
+}
+.obsidian-memos-video-duration {
+  position: absolute;
+  right: 6px;
+  bottom: 4px;
+  text-shadow: 0 1px 3px black;
+}
+.obsidian-memos-view .obsidian-memos-mobile-video > video {
+  width: auto;
+  max-width: 100%;
+}

@@ -36,6 +36,9 @@ export interface MemoAttachment {
   mime: string;
   size?: number;
   managed: boolean;
+  poster?: string;
+  /** Resolved device-local copy of a synced attachment. Never serialized. */
+  localPath?: string;
   original?: { token: string; url: string };
 }
 

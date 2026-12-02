@@ -1,3 +1,4 @@
+import { bridgeVideos, withoutBridgeEmbed } from "./WxBridgeVideo";
 import { wxBridgeAttachments } from "./WxBridgeOriginal";
 import { App, getAllTags, normalizePath, parseYaml, stringifyYaml, TFile, TFolder } from "obsidian";
 import type { CreateMemoOptions, MemoAttachment, MemoFrontmatter, MemoNotebook, MemoRecord, MemoType, ObsidianMemosSettings } from "../types";
@@ -222,18 +223,22 @@ export class MemoRepository {
 
   public async removeAttachment(file: TFile, attachmentPath: string): Promise<MemoRecord> {
     const currentFile = this.requireFile(file);
-    const original = await this.app.vault.read(currentFile);
-    const parsed = this.parseDocument(original);
-    const attachments = this.parseAttachments(parsed.frontmatter.attachments).filter((item) => item.path !== attachmentPath);
-    const escapedPath = attachmentPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const referencePattern = new RegExp(`^!?\\[\\[${escapedPath}(?:\\|[^\\]]*)?\\]\\]\\s*$`, "gm");
-    const content = this.normalizeStoredContent(parsed.content).replace(referencePattern, "").replace(/\n{3,}/g, "\n\n").replace(/\n+$/, "");
-    const frontmatter: MemoFrontmatter = {
-      ...parsed.frontmatter,
-      modified: formatLocalIso(new Date()),
-      attachments,
-    };
-    await this.app.vault.modify(currentFile, this.serializeDocument(frontmatter, content, false));
+    await this.app.vault.process(currentFile, markdown => {
+      const { frontmatter, content } = this.parseDocument(markdown);
+      let body = this.normalizeStoredContent(content);
+      for (const video of bridgeVideos(frontmatter).filter(v => v.path === attachmentPath)) body = withoutBridgeEmbed(body, video);
+      if (Array.isArray(frontmatter.wxbridgeVideos)) {
+        frontmatter.wxbridgeVideos = frontmatter.wxbridgeVideos.filter((row: unknown) =>
+          !row || typeof row !== "object" || !("path" in row) || row.path !== attachmentPath);
+      }
+      frontmatter.attachments = this.parseAttachments(frontmatter.attachments).filter(a => a.path !== attachmentPath);
+      frontmatter.modified = formatLocalIso(new Date());
+      body = body.split("\n").filter(line => {
+        const match = /^!?\[\[([^|\]]+)(?:\|[^\]]*)?\]\]\s*$/.exec(line);
+        return match?.[1] !== attachmentPath;
+      }).join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
+      return this.serializeDocument(frontmatter, body, false);
+    });
     return this.readMemo(currentFile);
   }
 
@@ -446,6 +451,7 @@ export class MemoRepository {
         mime: typeof candidate.mime === "string" ? candidate.mime : "application/octet-stream",
         size: typeof candidate.size === "number" ? candidate.size : undefined,
         managed: candidate.managed !== false,
+        ...(typeof candidate.poster === "string" && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(candidate.poster) ? { poster: candidate.poster } : {}),
       }];
     });
   }

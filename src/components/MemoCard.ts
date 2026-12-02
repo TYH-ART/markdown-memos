@@ -1,5 +1,7 @@
+import { bridgeVideos, requestBridgeVideo, withoutBridgeEmbed, type BridgeVideo } from "../services/WxBridgeVideo";
+import { inferMime } from "../services/AttachmentService";
 import { mobileVideoNote } from "./MobileVideoNote";
-import { App, Component, Menu, Platform, MarkdownRenderChild, MarkdownRenderer, Notice, setIcon } from "obsidian";
+import { App, Component, Platform, MarkdownRenderChild, MarkdownRenderer, Notice, setIcon } from "obsidian";
 import type { AttachmentService } from "../services/AttachmentService";
 import type { MemoRepository } from "../services/MemoRepository";
 import type { MemoAttachment, MemoRecord } from "../types";
@@ -176,7 +178,9 @@ export class MemoCard {
     this.article.removeClass("is-editing");
 
     const mobile = Platform.isMobileApp ? mobileVideoNote(this.memo) : undefined;
+    const bridge = bridgeVideos(this.memo.frontmatter);
     const parts = mobile ?? splitMemoContent(this.memo.content);
+    for (const video of bridge) parts.body = withoutBridgeEmbed(parts.body, video).trim();
     if (parts.title) {
       const title = this.display.createEl("h2", { cls: "obsidian-memos-card__title" });
       this.renderTextWithTags(title, parts.title);
@@ -244,25 +248,54 @@ export class MemoCard {
         inlineVideo = videos[0];
       }
     }
-    if (mobile && Array.isArray(this.memo.frontmatter.wxbridgeVideos) && this.markdownChild) {
-      const synced = (this.memo.frontmatter.wxbridgeVideos as unknown[]).flatMap(row =>
-        row && typeof row === "object" && "path" in row && typeof row.path === "string" && row.path ? [row.path] : []);
-      this.markdownChild.registerDomEvent(content, "contextmenu", event => {
-        const target = event.target instanceof Element ? event.target.closest("video, .internal-embed") : null;
-        if (!target) return;
-        const path = target.closest(".internal-embed")?.getAttribute("src")?.split("|")[0];
-        const file = path && this.app.metadataCache.getFirstLinkpathDest(path, this.memo.file.path);
-        if (!file || !synced.includes(file.path)) return;
-        event.stopPropagation();
-        event.preventDefault();
-        const menu = new Menu();
-        menu.addItem(item => item.setTitle("保存到相册").setIcon("image-down").onClick(() =>
-          this.options.attachmentService.saveAttachmentToGallery({ path: file.path, name: file.name, size: file.stat.size,
-            mime: file.extension === "mov" ? "video/quicktime" : "video/" + file.extension, managed: false })));
-        menu.showAtMouseEvent(event);
-      });
+    if (bridge.length) {
+      const section = this.display.createDiv({ cls: "obsidian-memos-attachments" });
+      this.display.insertBefore(section, content);
+      for (const video of bridge) {
+        const host = section.createDiv();
+        await this.renderBridgeVideo(host, list, video);
+      }
     }
-    list.render(this.display, this.memo.attachments.filter(a => a !== inlineVideo));
+    list.render(this.display, this.memo.attachments.filter(a => a !== inlineVideo && !bridge.some(v => v.path === a.path)));
+  }
+
+  private async renderBridgeVideo(host: HTMLElement, list: MemoAttachmentList, video: BridgeVideo): Promise<void> {
+    const service = this.options.attachmentService;
+    const adapter = this.app.vault.adapter;
+    let local: string | undefined;
+    try { local = await service.bridgeFiles.localPath(adapter, video); }
+    catch (error) { new Notice(errorMessage(error)); }
+    if (local) {
+      const stored = this.memo.attachments.find(a => a.path === video.path);
+      const name = video.path.split("/").pop() ?? "视频";
+      const attachment = stored ?? { path: video.path, name, mime: inferMime(name), managed: true, size: video.size };
+      list.renderAttachment(host, { ...attachment, localPath: local }, video.poster, true);
+      if (host.isConnected && service.consumePlaybackRequest(video.token)) void host.querySelector("video")?.play().catch(() => undefined);
+      return;
+    }
+    const button = host.createEl("button", { cls: "obsidian-memos-receive-video", attr: { type: "button", "aria-label": "接收视频" } });
+    const w = video.width ?? 320, h = video.height ?? 180;
+    const scale = Math.min(320 / w, 240 / h);
+    button.style.width = Math.max(1, Math.round(w * scale)) + "px";
+    button.style.aspectRatio = w + "/" + h;
+    if (video.poster) button.createEl("img", { attr: { src: video.poster, alt: "" } });
+    button.createSpan({ cls: "obsidian-memos-receive-icon", text: "↓" });
+    if (video.duration) button.createSpan({ cls: "obsidian-memos-video-duration",
+      text: Math.floor(video.duration / 60) + ":" + String(video.duration % 60).padStart(2, "0") });
+    const status = host.createDiv({ attr: { role: "status" } });
+    const folder = this.memo.file.parent?.path ?? this.repository.folder;
+    if (video.path || await adapter.exists(folder + "/_wxbridge_requests/" + video.token + ".md")) {
+      status.setText("正在等待附件同步");
+    }
+    this.owner.registerDomEvent(button, "click", event => {
+      event.stopPropagation();
+      button.disabled = true;
+      service.requestPlayback(video.token);
+      void requestBridgeVideo(adapter, folder, video.token).then(() => {
+        status.setText("已请求接收，正在等待附件同步");
+      }).catch(error => { status.setText("接收请求失败：" + errorMessage(error)); })
+        .finally(() => { button.disabled = false; });
+    });
   }
 
   private async startEditing(tagToInsert?: string, editTitle = false): Promise<void> {

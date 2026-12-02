@@ -1,4 +1,6 @@
+import { uploadVideoPoster } from "./VideoThumbnail";
 import { excludeFromAndroidGallery } from "./AndroidGallery";
+import { BridgeVideoFiles, bridgeVideos } from "./WxBridgeVideo";
 import { OriginalTransfers } from "./WxBridgeOriginal";
 import { App, FuzzySuggestModal, Menu, Modal, normalizePath, Notice, Platform, requestUrl, TFile, TFolder } from "obsidian";
 import type { MemoAttachment, ObsidianMemosSettings } from "../types";
@@ -36,6 +38,20 @@ function fnsHashContent(content: string): string {
 }
 
 export class AttachmentService {
+  private playbackRequest?: { token: string; time: number };
+
+  public requestPlayback(token: string): void {
+    this.playbackRequest = { token, time: Date.now() };
+  }
+
+  public consumePlaybackRequest(token: string): boolean {
+    if (this.playbackRequest?.token !== token) return false;
+    const recent = Date.now() - this.playbackRequest.time < 300_000;
+    this.playbackRequest = undefined;
+    return recent;
+  }
+
+  public readonly bridgeFiles = new BridgeVideoFiles();
   public readonly originals = new OriginalTransfers();
   public constructor(
     private readonly app: App,
@@ -54,7 +70,12 @@ export class AttachmentService {
   }
 
   public async protectAndroidMediaFolders(): Promise<void> {
-    await Promise.all(this.mediaFolders.map(folder => excludeFromAndroidGallery(this.app.vault.adapter, folder)));
+    if (!Platform.isAndroidApp) return;
+    const adapter = this.app.vault.adapter;
+    for (const folder of this.mediaFolders) {
+      if (folder !== ".wxbridge-originals" && !await adapter.exists(folder)) await this.ensureFolder(folder);
+      await excludeFromAndroidGallery(adapter, folder);
+    }
   }
 
   public async mobileVideoUrl(attachment: MemoAttachment, receive: boolean, progress?: (p: number) => void): Promise<string | undefined> {
@@ -90,10 +111,13 @@ export class AttachmentService {
       if (savedData.length !== sourceData.length || !savedData.every((byte, index) => byte === sourceData[index])) {
         throw new Error(`附件保存校验失败：${file.name}，请重新上传`);
       }
+      const mime = file.type && file.type !== "application/octet-stream" ? file.type : inferMime(file.name);
+      const poster = await uploadVideoPoster(file, mime);
       await this.repository.addAttachment(memoFile, {
         path,
         name: file.name,
-        mime: file.type || inferMime(file.name),
+        mime,
+        ...(poster ? { poster } : {}),
         size: file.size,
         managed: true,
       });
@@ -194,6 +218,7 @@ export class AttachmentService {
   }
 
   private async readAttachmentBinary(attachment: MemoAttachment): Promise<ArrayBuffer | undefined> {
+    if (attachment.localPath) return this.app.vault.adapter.readBinary(attachment.localPath);
     if (attachment.original) {
       await this.originals.receive(this.app.vault.adapter, attachment);
       return this.app.vault.adapter.readBinary(attachment.path);
@@ -306,6 +331,7 @@ export class AttachmentService {
   }
 
   public getResourceUrl(attachment: MemoAttachment): string | undefined {
+    if (attachment.localPath) return this.app.vault.adapter.getResourcePath(attachment.localPath);
     if (attachment.original) return undefined;
     const file = this.resolveAttachmentFile(attachment);
     if (file) return this.app.vault.getResourcePath(file);
@@ -399,11 +425,18 @@ export class AttachmentService {
     if (file instanceof TFile) {
       await this.app.fileManager.trashFile(file);
     }
+    const match = /(?:^|\/)original-video-([a-f0-9]{32})(\.[a-z0-9]+)$/.exec(attachment.path);
+    if (match) {
+      const folder = this.app.vault.getAbstractFileByPath(attachment.path + ".parts");
+      if (folder instanceof TFolder && folder.children.every(f => /^[a-f0-9]{64}\.bin$/.test(f.name))) await this.app.fileManager.trashFile(folder);
+      const cache = ".wxbridge-originals/" + match[1] + match[2];
+      if (await this.app.vault.adapter.exists(cache)) await this.app.vault.adapter.remove(cache);
+    }
   }
 
   public async isAttachmentReferenced(path: string, excludingMemoPath?: string): Promise<boolean> {
     const memos = await this.repository.getMemos();
-    return memos.some((memo) => memo.file.path !== excludingMemoPath && memo.attachments.some((attachment) => attachment.path === path));
+    return memos.some((memo) => memo.file.path !== excludingMemoPath && (memo.attachments.some((attachment) => attachment.path === path) || bridgeVideos(memo.frontmatter).some(v => v.path === path)));
   }
 
   private chooseVaultFile(title: string, predicate: (file: TFile) => boolean): Promise<TFile | undefined> {
@@ -436,7 +469,8 @@ export class AttachmentService {
       const existing = this.app.vault.getAbstractFileByPath(current);
       if (existing instanceof TFolder) continue;
       if (existing) throw new Error(`附件目录被文件占用：${current}`);
-      await this.app.vault.createFolder(current);
+      try { await this.app.vault.createFolder(current); }
+      catch (error) { if (!await this.app.vault.adapter.exists(current)) throw error; }
     }
   }
 }

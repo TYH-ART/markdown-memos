@@ -1,9 +1,10 @@
 import { isMobileVideo, mountMobileVideo } from "./MobileVideoPlayer";
+import { prepareVideoThumbnail } from "../services/VideoThumbnail";
 import { originalThreshold } from "../services/WxBridgeOriginal";
 import { errorMessage } from "../utils";
 import { Menu, Notice, Platform } from "obsidian";
 import type { Component } from "obsidian";
-import { isMediaAttachment, type AttachmentService } from "../services/AttachmentService";
+import { inferMime, isMediaAttachment, type AttachmentService } from "../services/AttachmentService";
 import type { MemoAttachment } from "../types";
 
 export class MemoAttachmentList {
@@ -25,17 +26,18 @@ export class MemoAttachmentList {
     }
   }
 
-  public renderAttachment(container: HTMLElement, attachment: MemoAttachment, coverUrl?: string): void {
+  public renderAttachment(container: HTMLElement, attachment: MemoAttachment, coverUrl?: string, inlineVideo = false): void {
+    if (!attachment.mime || attachment.mime === "application/octet-stream") attachment = { ...attachment, mime: inferMime(attachment.name) };
     const isMedia = isMediaAttachment(attachment.name, attachment.mime);
     const item = container.createDiv({
       cls: `obsidian-memos-attachment${isMedia ? " is-media" : ""}`,
       attr: { role: "button", tabindex: "0", title: attachment.name },
     });
     const url = this.attachmentService.getResourceUrl(attachment);
-    const inline = isMobileVideo(attachment.name, attachment.mime);
+    const inline = inlineVideo || isMobileVideo(attachment.name, attachment.mime);
     let player: HTMLVideoElement | undefined;
     if (inline && url) {
-      player = mountMobileVideo(item, url, attachment.name);
+      player = mountMobileVideo(item, url, attachment.name, coverUrl ?? attachment.poster);
     } else if (coverUrl) {
       item.createEl("img", { cls: "obsidian-memos-video-cover", attr: { src: coverUrl, alt: "视频封面" } });
       item.createDiv({ cls: "obsidian-memos-attachment__caption", text: "▶ 播放原视频" });
@@ -44,9 +46,9 @@ export class MemoAttachmentList {
     } else if (attachment.mime.startsWith("video/") && url) {
       const video = item.createEl("video", {
         cls: "obsidian-memos-attachment__media",
-        attr: { src: url, preload: "auto", muted: "true", playsinline: "true" },
+        attr: { src: url, ...(attachment.poster ? { poster: attachment.poster } : {}), preload: attachment.poster ? "metadata" : "auto", muted: "true", playsinline: "true" },
       });
-      if (this.enableVideoThumbnails) prepareVideoThumbnail(video);
+      if (!attachment.poster && this.enableVideoThumbnails) prepareVideoThumbnail(video);
     } else {
       const fileCard = item.createDiv({ cls: "obsidian-memos-attachment__file" });
       fileCard.createSpan({ cls: "obsidian-memos-attachment__file-icon", text: attachment.mime.startsWith("audio/") ? "🎵" : "📄" });
@@ -122,7 +124,7 @@ export class MemoAttachmentList {
       if (held) { event.preventDefault(); event.stopPropagation(); return; }
       showMenu(event);
     });
-    if ((inline || (attachment.size ?? 0) > originalThreshold) && (Platform.isMobile || this.enableVideoThumbnails)) {
+    if ((isMedia || (attachment.size ?? 0) > originalThreshold) && (Platform.isMobile || this.enableVideoThumbnails)) {
       let x = 0, y = 0;
       this.owner.registerDomEvent(item, "pointerdown", (event: PointerEvent) => {
         held = false;
@@ -170,30 +172,7 @@ export function openAttachmentContextMenu(event: MouseEvent, actions: Attachment
   menu.showAtMouseEvent(event);
 }
 
-export function prepareVideoThumbnail(video: HTMLVideoElement): void {
-  const capture = (): void => {
-    if (video.videoWidth <= 0 || video.videoHeight <= 0) return;
-    const canvas = createEl("canvas");
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const context = canvas.getContext("2d");
-    if (!context) return;
-    context.drawImage(video, 0, 0, canvas.width, canvas.height);
-    try {
-      video.poster = canvas.toDataURL("image/jpeg", 0.82);
-    } catch {
-      // Some embedded media sources disallow canvas export; the video remains usable.
-    }
-  };
-  video.addEventListener("loadeddata", () => {
-    if (video.duration > 0) {
-      video.currentTime = Math.min(0.1, video.duration / 2);
-    } else {
-      capture();
-    }
-  }, { once: true });
-  video.addEventListener("seeked", capture, { once: true });
-}
+
 
 function formatFileSize(size: number | undefined): string {
   if (size === undefined) return "文件";
