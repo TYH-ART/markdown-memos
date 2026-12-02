@@ -2,6 +2,7 @@ import { App, ItemView, Menu, Modal, Notice, Platform, setIcon, WorkspaceLeaf } 
 import type ObsidianMemosPlugin from "../main";
 import { showFloatingMenu } from "../components/FloatingMenu";
 import { bindSidebarDrag, mergeVisibleOrder } from "../components/MemoReorder";
+import { mobileVideoNote } from "../components/MobileVideoNote";
 import { MemoCard } from "../components/MemoCard";
 import { MemoComposer } from "../components/MemoComposer";
 import { formatListDate, getMemoListTitle, getSummary, MemoList } from "../components/MemoList";
@@ -509,8 +510,9 @@ export class MemosView extends ItemView {
         setIcon(pin, "pin");
 
       }
-      titleRow.createSpan({ cls: "obsidian-memos-mobile-library__content-title", text: getMemoListTitle(memo.content) });
-      const preview = [formatListDate(memo.modified), getSummary(memo.content)].filter(Boolean).join("  ");
+      const video = Platform?.isMobileApp ? mobileVideoNote(memo) : undefined;
+      titleRow.createSpan({ cls: "obsidian-memos-mobile-library__content-title", text: video?.title ?? getMemoListTitle(memo.content) });
+      const preview = [formatListDate(memo.modified), video ? "" : getSummary(memo.content)].filter(Boolean).join("  ");
       button.createDiv({ cls: "obsidian-memos-mobile-library__content-summary", text: preview });
       this.registerDomEvent(button, "click", async () => {
         if (searchMode) {

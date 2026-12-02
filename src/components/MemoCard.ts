@@ -1,4 +1,5 @@
-import { App, Component, MarkdownRenderChild, MarkdownRenderer, Notice, setIcon } from "obsidian";
+import { mobileVideoNote } from "./MobileVideoNote";
+import { App, Component, Menu, Platform, MarkdownRenderChild, MarkdownRenderer, Notice, setIcon } from "obsidian";
 import type { AttachmentService } from "../services/AttachmentService";
 import type { MemoRepository } from "../services/MemoRepository";
 import type { MemoAttachment, MemoRecord } from "../types";
@@ -174,7 +175,8 @@ export class MemoCard {
     this.display.empty();
     this.article.removeClass("is-editing");
 
-    const parts = splitMemoContent(this.memo.content);
+    const mobile = Platform.isMobileApp ? mobileVideoNote(this.memo) : undefined;
+    const parts = mobile ?? splitMemoContent(this.memo.content);
     if (parts.title) {
       const title = this.display.createEl("h2", { cls: "obsidian-memos-card__title" });
       this.renderTextWithTags(title, parts.title);
@@ -234,6 +236,32 @@ export class MemoCard {
       }
     }
 
+    if (mobile && videos.length === 1) {
+      const cover = mobile.cover && this.app.metadataCache.getFirstLinkpathDest(mobile.cover, this.memo.file.path);
+      const poster = cover ? this.app.vault.getResourcePath(cover) : mobile.poster;
+      if (poster) {
+        list.renderAttachment(this.display.createDiv({ cls: "obsidian-memos-attachments" }), videos[0], poster);
+        inlineVideo = videos[0];
+      }
+    }
+    if (mobile && Array.isArray(this.memo.frontmatter.wxbridgeVideos) && this.markdownChild) {
+      const synced = (this.memo.frontmatter.wxbridgeVideos as unknown[]).flatMap(row =>
+        row && typeof row === "object" && "path" in row && typeof row.path === "string" && row.path ? [row.path] : []);
+      this.markdownChild.registerDomEvent(content, "contextmenu", event => {
+        const target = event.target instanceof Element ? event.target.closest("video, .internal-embed") : null;
+        if (!target) return;
+        const path = target.closest(".internal-embed")?.getAttribute("src")?.split("|")[0];
+        const file = path && this.app.metadataCache.getFirstLinkpathDest(path, this.memo.file.path);
+        if (!file || !synced.includes(file.path)) return;
+        event.stopPropagation();
+        event.preventDefault();
+        const menu = new Menu();
+        menu.addItem(item => item.setTitle("保存到相册").setIcon("image-down").onClick(() =>
+          this.options.attachmentService.saveAttachmentToGallery({ path: file.path, name: file.name, size: file.stat.size,
+            mime: file.extension === "mov" ? "video/quicktime" : "video/" + file.extension, managed: false })));
+        menu.showAtMouseEvent(event);
+      });
+    }
     list.render(this.display, this.memo.attachments.filter(a => a !== inlineVideo));
   }
 

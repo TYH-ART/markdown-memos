@@ -1,4 +1,4 @@
-import { Notice, Plugin, TAbstractFile } from "obsidian";
+import { Notice, Platform, Plugin, TAbstractFile } from "obsidian";
 import { MemoRepository } from "./services/MemoRepository";
 import { AttachmentService } from "./services/AttachmentService";
 import { ObsidianMemosSettingTab } from "./settings";
@@ -45,6 +45,15 @@ export default class ObsidianMemosPlugin extends Plugin {
     });
     this.addSettingTab(new ObsidianMemosSettingTab(this.app, this));
 
+    if (Platform?.isAndroidApp) {
+      const protect = (): void => { void this.attachmentService.protectAndroidMediaFolders().catch(error => {
+        new Notice(`附件目录的相册排除设置失败：${errorMessage(error)}`);
+      }); };
+      this.app.workspace.onLayoutReady(protect);
+      this.registerEvent(this.app.vault.on("create", file => {
+        if (this.attachmentService.mediaFolders.includes(file.path)) protect();
+      }));
+    }
     this.registerEvent(this.app.vault.on("create", (file) => this.handleVaultChange(file)));
     this.registerEvent(this.app.vault.on("modify", (file) => this.handleVaultChange(file)));
     this.registerEvent(this.app.vault.on("delete", (file) => this.handleVaultChange(file)));

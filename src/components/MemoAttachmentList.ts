@@ -1,5 +1,6 @@
 import { originalThreshold } from "../services/WxBridgeOriginal";
-import { Menu, Platform } from "obsidian";
+import { errorMessage } from "../utils";
+import { Menu, Notice, Platform } from "obsidian";
 import type { Component } from "obsidian";
 import { isMediaAttachment, type AttachmentService } from "../services/AttachmentService";
 import type { MemoAttachment } from "../types";
@@ -64,10 +65,28 @@ export class MemoAttachmentList {
       ring.setText(`${percent}%`);
     };
     if (attachment.original) this.attachmentService.originals.observe(attachment.path, progress);
+    const inline = Platform.isMobileApp && !!attachment.original && attachment.mime.startsWith("video/");
+    const showVideo = async (receive: boolean): Promise<void> => {
+      try {
+        const src = await this.attachmentService.mobileVideoUrl(attachment, receive, progress);
+        if (!src || item.querySelector("video")) return;
+        item.empty();
+        item.removeAttribute("role");
+        item.removeAttribute("tabindex");
+        const player = item.createEl("video", { cls: "obsidian-memos-original-video", attr: { src, controls: "", playsinline: "", preload: "metadata" } });
+        if (receive) await player.play().catch(() => undefined);
+      } catch (error) {
+        if (receive) new Notice(`接收失败：${errorMessage(error)}`);
+      }
+    };
+    if (inline) void showVideo(false);
     const openOriginal = (): void => {
-      if (!ring) void this.attachmentService.openOriginal(attachment, progress);
+      if (ring) return;
+      if (inline) void showVideo(true);
+      else void this.attachmentService.openOriginal(attachment, progress);
     };
     this.owner.registerDomEvent(item, "keydown", (event: KeyboardEvent) => {
+      if (inline && event.target !== item) return;
       if (event.key !== "Enter" && event.key !== " ") return;
       event.preventDefault();
       item.click();
@@ -76,6 +95,7 @@ export class MemoAttachmentList {
     this.owner.registerDomEvent(item, "click", (event: MouseEvent) => {
       event.stopPropagation();
       if (held) { held = false; return; }
+      if (inline && item.querySelector("video")) return;
       if (attachment.original) openOriginal();
       else void this.attachmentService.openAttachment(attachment);
     });

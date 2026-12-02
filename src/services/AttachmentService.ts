@@ -1,3 +1,4 @@
+import { excludeFromAndroidGallery } from "./AndroidGallery";
 import { OriginalTransfers } from "./WxBridgeOriginal";
 import { App, FuzzySuggestModal, Menu, Modal, normalizePath, Notice, Platform, requestUrl, TFile, TFolder } from "obsidian";
 import type { MemoAttachment, ObsidianMemosSettings } from "../types";
@@ -48,6 +49,21 @@ export class AttachmentService {
     return configured ? normalizeMemoFolder(configured) : safeNormalizePath(`${baseFolder}/_attachments`);
   }
 
+  public get mediaFolders(): string[] {
+    return [...new Set([this.folder, this.repository.folder + "/_attachments", ".wxbridge-originals"])];
+  }
+
+  public async protectAndroidMediaFolders(): Promise<void> {
+    await Promise.all(this.mediaFolders.map(folder => excludeFromAndroidGallery(this.app.vault.adapter, folder)));
+  }
+
+  public async mobileVideoUrl(attachment: MemoAttachment, receive: boolean, progress?: (p: number) => void): Promise<string | undefined> {
+    const adapter = this.app.vault.adapter;
+    if (receive) await this.originals.receive(adapter, attachment, progress);
+    if ((await adapter.stat(attachment.path))?.size !== attachment.size) return;
+    return adapter.getResourcePath(attachment.path);
+  }
+
   public async addExternalAttachments(memoFile: TFile): Promise<number> {
     const files = await this.pickExternalAttachments();
     return this.addExternalFiles(memoFile, files);
@@ -62,6 +78,7 @@ export class AttachmentService {
       return 0;
     }
     await this.ensureFolder(this.folder);
+    await excludeFromAndroidGallery(this.app.vault.adapter, this.folder);
     let added = 0;
     for (const file of files) {
       const path = this.uniqueAttachmentPath(file.name);

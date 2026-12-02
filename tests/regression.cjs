@@ -1170,3 +1170,29 @@ test('A small archived WXbridge video remains playable while its cover, preview 
   assert.equal(video.mime, 'video/mp4');
   assert.equal(video.size, 6348164);
 });
+
+test('Android excludes existing Memos media folders without touching gallery or previously saved videos', async () => {
+  const platform = { isAndroidApp: true };
+  const { excludeFromAndroidGallery } = load('src/services/AndroidGallery.ts', { obsidian: { Platform: platform } });
+  const paths = new Set(['Memos/_attachments', '.wxbridge-originals', 'DCIM/MarkdownMemos']);
+  const writes = [];
+  const adapter = { exists: async p => paths.has(p), write: async (p, data) => { assert.equal(data, ''); paths.add(p); writes.push(p); } };
+  for (const folder of ['Memos/_attachments', '.wxbridge-originals', 'Memos/_attachments', '/', '../DCIM', 'missing']) await excludeFromAndroidGallery(adapter, folder);
+  platform.isAndroidApp = false;
+  paths.add('desktop');
+  await excludeFromAndroidGallery(adapter, 'desktop');
+  assert.deepEqual(writes, ['Memos/_attachments/.nomedia', '.wxbridge-originals/.nomedia']);
+});
+
+test('Mobile WXbridge reading view displays the archive title and joins transcript segments', () => {
+  const { mobileVideoNote } = load('src/components/MobileVideoNote.ts', { obsidian: {} });
+  const memo = { source: 'wechat', frontmatter: {}, attachments: [{ name: 'test.mp4', mime: 'video/mp4', original: {} }],
+    content: '复制打开抖音 https://v.douyin.com/example\n#微信\n\n<!-- wxbridge-media:id:start -->\n## 海缸 #海星\n视频已归档。\n<!-- wxbridge-media:id:end -->\n\n![视频封面](<_attachments/c.jpg>)\n\n**▶ 视频** · test.mp4 · [下载原视频](<http://bridge/files/example>)\n\n<!-- wxbridge-media:two:start -->\n### 转写 · Whisper\n[00:00:00] 今天晴天\n[00:00:02] 去看海。\n<!-- wxbridge-media:two:end -->\n\n手写备注' };
+  const view = mobileVideoNote(memo);
+  assert.equal(view.title, '海缸 #海星');
+  assert.equal(view.cover, '_attachments/c.jpg');
+  assert.equal(view.body, '今天晴天，去看海。\n\n手写备注');
+  assert.equal(mobileVideoNote({ ...memo, source: 'other' }), undefined);
+  const modern = mobileVideoNote({ ...memo, frontmatter: { wxbridgeVideos: [{}] }, content: '新标题\n\n![[video.mp4|320]]\n\n<!-- wxbridge-transcript:start -->\n[00:01] 开始\n[00:02] 结束\n<!-- wxbridge-transcript:end -->' });
+  assert.equal(modern.body, '![[video.mp4|320]]\n\n开始，结束。');
+});

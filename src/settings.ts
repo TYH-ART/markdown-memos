@@ -1,4 +1,4 @@
-import { App, Platform, PluginSettingTab, Setting } from "obsidian";
+import { App, Notice, Platform, PluginSettingTab, Setting } from "obsidian";
 import type { SettingDefinitionItem } from "obsidian";
 import type ObsidianMemosPlugin from "./main";
 import { normalizeMemoFolder } from "./utils";
@@ -122,6 +122,12 @@ export class ObsidianMemosSettingTab extends PluginSettingTab {
         render: (setting) => renderComposerTagControls(setting.controlEl, this.plugin),
       },
     ];
+  }
+
+  public override hide(): void {
+    if (Platform.isAndroidApp) void this.plugin.attachmentService.protectAndroidMediaFolders()
+      .catch(() => new Notice("附件目录的相册排除设置失败，请检查库的写入权限"));
+    super.hide();
   }
 
   public override display(): void {

@@ -1,3 +1,4 @@
+import { excludeFromAndroidGallery } from "./AndroidGallery";
 import { requestUrl, requireApiVersion, type DataAdapter } from "obsidian";
 import type { MemoAttachment, MemoFrontmatter } from "../types";
 
@@ -65,6 +66,7 @@ export class OriginalTransfers {
     if (!await adapter.exists(dir)) {
       try { await adapter.mkdir(dir); } catch (error) { if (!await adapter.exists(dir)) throw error; }
     }
+    await excludeFromAndroidGallery(adapter, dir);
     const partial = path + ".part";
     try {
       const legacyBuffer = requireApiVersion("1.12.3") ? undefined : new Uint8Array(size);
