@@ -1626,6 +1626,12 @@ body.is-mobile .obsidian-memos-view-container.is-mobile .view-header,
 /* On mobile WebViews, transparent inputs over a mirror div hide CJK IME
  * composition text and drift out of alignment with the native caret. Render
  * real native text directly in the mobile inputs and textareas instead. */
+.obsidian-memos-view .memos-iphone-input {
+  -webkit-touch-callout: default;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 .obsidian-memos-view.is-mobile .obsidian-memos-composer__mirror,
 .obsidian-memos-view.is-mobile .obsidian-memos-card__editor-mirror {
   display: none;

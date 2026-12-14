@@ -1,4 +1,5 @@
 import { Notice } from "obsidian";
+import { mobileEditingPlatform } from "./MobileEditing";
 
 export function boundedTitle(value: string): [string, string] {
   const encoder = new TextEncoder();
@@ -13,6 +14,17 @@ export function boundedTitle(value: string): [string, string] {
 
 /** Share the same single-line title behavior with hardware and mobile keyboards. */
 export function bindTitleToBody(title: HTMLInputElement | HTMLTextAreaElement, body: HTMLTextAreaElement): void {
+  if (mobileEditingPlatform() === "iphone") {
+    title.classList.add("memos-iphone-input");
+    body.classList.add("memos-iphone-input");
+    // Some keyboard paste actions expose text only at beforeinput.
+    title.addEventListener("beforeinput", rawEvent => {
+      const event = rawEvent as InputEvent;
+      if (event.inputType !== "insertFromPaste" || event.isComposing || !event.cancelable || event.defaultPrevented) return;
+      const text = event.dataTransfer?.getData("text/plain") || event.data || "";
+      if (pasteMultilineTitle(title, body, text)) event.preventDefault();
+    });
+  }
   const enforceLimit = (): void => {
     const [kept, overflow] = boundedTitle(title.value);
     if (!overflow) return;

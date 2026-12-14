@@ -12,6 +12,7 @@ import { openAttachmentContextMenu } from "./MemoAttachmentList";
 import { createTagSuggestionControl } from "./TagSuggestionControl";
 import { openTextEditingMenu } from "./TextEditingMenu";
 import { bindTitleToBody } from "./TitleBodyInput";
+import { iphonePasteImages, mobileEditingPlatform } from "./MobileEditing";
 
 type PendingAttachment =
   | { kind: "external"; file: File; name: string; mime: string; size: number; previewUrl?: string }
@@ -123,6 +124,16 @@ export class MemoComposer {
       }
     });
     owner.registerDomEvent(composer, "paste", (event: ClipboardEvent) => {
+      if (mobileEditingPlatform() === "iphone") {
+        if (event.defaultPrevented || !this.attachmentService || this.submitting ||
+            (event.target !== this.titleInput && event.target !== this.textarea)) return;
+        const images = iphonePasteImages(event.clipboardData);
+        if (images.length) {
+          event.preventDefault();
+          this.addPendingExternalFiles(images);
+        }
+        return;
+      }
       if (this.isMobileLayout()) return;
       const files = Array.from(event.clipboardData?.items ?? [])
         .filter((item) => item.kind === "file" && item.type.startsWith("image/"))

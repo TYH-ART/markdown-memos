@@ -884,7 +884,51 @@ test('Mobile notebook long press opens the 3-item menu without selecting, and dr
   send(doc, 'pointerup', { ...down, clientY: 60 });
 });
 
-test('Mobile text editing menu opens as a WeChat-style vertical popover below the caret bar', async () => {
+test('iPhone leaves editing to the system and keeps multiline title handling', () => {
+  const env = { obsidian: { Platform: { isIosApp: true, isMobile: true, isPhone: true } } };
+  const { openTextEditingMenu } = load('src/components/TextEditingMenu.ts', env);
+  const { bindTitleToBody } = load('src/components/TitleBodyInput.ts', env);
+  for (const type of ['paste', 'beforeinput']) {
+    const title = new Control('前旧后'), body = new Control('原文');
+    for (const field of [title, body]) {
+      field.classList = new Set();
+      openTextEditingMenu(field, { stopPropagation() {}, preventDefault: () => assert.fail('native menu blocked') });
+    }
+    bindTitleToBody(title, body);
+    assert.ok(title.classList.has('memos-iphone-input') && body.classList.has('memos-iphone-input'));
+    assert.equal(send(body, 'paste', {}).defaultPrevented, false);
+    title.setSelectionRange(1, 2);
+    const data = '新\r\n内容';
+    const event = send(title, type, { inputType: 'insertFromPaste', data, clipboardData: { getData: () => data } });
+    assert.ok(event.defaultPrevented);
+    assert.equal(title.value, '前新');
+    assert.equal(body.value, '内容后\n原文');
+    assert.ok(body.focused);
+  }
+});
+
+test('iPhone paste handles files or items once and leaves rich text alone', () => {
+  const { iphonePasteImages } = load('src/components/MobileEditing.ts', { obsidian: {} });
+  const file = { size: 42, type: 'image/png' };
+  const data = { files: [file], items: [{ kind: 'file', getAsFile: () => file }], getData: () => '' };
+  assert.deepEqual(iphonePasteImages(data), [file]);
+  assert.deepEqual(iphonePasteImages({ ...data, files: [] }), [file]);
+  assert.deepEqual(iphonePasteImages({ ...data, getData: () => 'text' }), []);
+  assert.deepEqual(iphonePasteImages(null), []);
+});
+
+test('Android, iPad and desktop emulation do not use iPhone editing', () => {
+  for (const Platform of [{ isAndroidApp: true, isPhone: true }, { isIosApp: true, isTablet: true }, { isDesktopApp: true, isMobile: true }]) {
+    const env = { obsidian: { Platform } };
+    const { bindTitleToBody } = load('src/components/TitleBodyInput.ts', env);
+    const title = new Control('old');
+    bindTitleToBody(title, new Control(''));
+    assert.equal(send(title, 'beforeinput', { inputType: 'insertFromPaste', data: 'a\nb' }).defaultPrevented, false);
+    assert.equal(title.value, 'old');
+  }
+});
+
+test('Android text editing menu opens as a WeChat-style vertical popover below the caret bar', async () => {
   let nativeMenuOpened = false;
   class Menu {
     addItem() {}
@@ -937,7 +981,7 @@ test('Mobile text editing menu opens as a WeChat-style vertical popover below th
   doc.defaultView = win;
 
   const { openTextEditingMenu } = load('src/components/TextEditingMenu.ts', {
-    obsidian: { Menu, Platform: { isMobile: true }, setIcon() {}, Notice: class {} },
+    obsidian: { Menu, Platform: { isMobile: true, isAndroidApp: true }, setIcon() {}, Notice: class {} },
     window: win,
   });
   const input = Object.assign(new Control('abc'), {

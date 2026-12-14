@@ -2,6 +2,7 @@ import { Menu, Notice, Platform } from "obsidian";
 import { errorMessage, memoClipboardText, splitMemoContent } from "../utils";
 import { caretViewportRect, showFloatingMenu } from "./FloatingMenu";
 import { pasteMultilineTitle } from "./TitleBodyInput";
+import { mobileEditingPlatform } from "./MobileEditing";
 
 export type TextEditingControl = HTMLInputElement | HTMLTextAreaElement;
 
@@ -90,6 +91,11 @@ function isMobileEditingControl(control: TextEditingControl): boolean {
 }
 
 export function openTextEditingMenu(control: TextEditingControl, event: MouseEvent, bodyForTitle?: HTMLTextAreaElement): void {
+  if (mobileEditingPlatform() === "iphone") {
+    // Keep WebKit's native selection and Paste action, without a second clipboard read.
+    event.stopPropagation();
+    return;
+  }
   event.preventDefault();
   event.stopPropagation();
   const start = control.selectionStart ?? 0;
