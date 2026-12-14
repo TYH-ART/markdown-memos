@@ -3341,6 +3341,15 @@ var MemoCard = class {
   get path() {
     return this.memo.file.path;
   }
+  canReuse(memo, notebookName) {
+    if (this.article.hasClass("is-editing") || this.memo.file !== memo.file || this.options.notebookName !== notebookName || this.memo.content !== memo.content) return false;
+    const snapshot = (record) => JSON.stringify({ ...record, file: void 0, content: void 0 });
+    try {
+      return snapshot(this.memo) === snapshot(memo);
+    } catch (e) {
+      return false;
+    }
+  }
   expand() {
     this.enterReadingMode();
     void this.startEditing();
@@ -4508,6 +4517,7 @@ var MemosView = class extends import_obsidian22.ItemView {
     super(leaf);
     this.plugin = plugin;
     this.detailCards = [];
+    this.detailRevision = 0;
     this.allMemos = [];
     this.memos = [];
     this.searchQuery = "";
@@ -4582,7 +4592,7 @@ var MemosView = class extends import_obsidian22.ItemView {
       }
       this.allMemos = this.sortMemos(memos);
       (_a = this.folderLabel) == null ? void 0 : _a.setText(this.plugin.repository.folder);
-      this.renderMobileLibrary();
+      if (this.isMobileLayout()) this.renderMobileLibrary();
       this.updateTagOptions();
       await this.applyCurrentFilters(preferredPath, sequence);
     } catch (error) {
@@ -5152,65 +5162,146 @@ var MemosView = class extends import_obsidian22.ItemView {
     if (!host || sequence !== this.refreshSequence) {
       return;
     }
-    const scrollTop = host.scrollTop;
-    this.destroyDetailCards();
-    host.empty();
-    if (this.memos.length === 0) {
-      const empty = host.createDiv({ cls: "obsidian-memos-detail-empty" });
-      empty.createEl("h2", { text: this.showTrash ? "\u56DE\u6536\u7AD9\u4E3A\u7A7A" : "\u6682\u65E0 Memo" });
-      if (!this.showTrash) empty.createEl("p", { text: "\u5728\u4E0A\u65B9\u8F93\u5165\u6846\u5F00\u59CB\u8BB0\u5F55\u3002" });
-      return;
-    }
+    const revision = ++this.detailRevision;
+    const key = this.isMobileLayout() ? void 0 : JSON.stringify([
+      this.activeNotebookId,
+      this.showTrash,
+      this.searchQuery,
+      this.sortOption,
+      this.plugin.settings.selectedFilter,
+      this.plugin.settings.selectedTag,
+      this.plugin.settings.attachmentFolder
+    ]);
     const showNotebookBadge = Boolean(this.searchQuery.trim()) && !this.showTrash;
     const notebookNames = showNotebookBadge ? new Map(((_b = this.plugin.settings.memoNotebooks) != null ? _b : []).map((book) => [book.id, book.name])) : void 0;
-    for (const memo of this.memos) {
-      if (sequence !== this.refreshSequence) return;
-      const item = host.createDiv({ cls: `obsidian-memos-feed-item${memo.file.path === this.selectedPath ? " is-selected" : ""}` });
-      item.dataset.memoPath = memo.file.path;
-      if (this.showTrash) {
-        const trashActions = item.createDiv({ cls: "obsidian-memos-trash-actions" });
-        const restoreButton = item.createEl("button", {
-          cls: "clickable-icon obsidian-memos-trash-action obsidian-memos-trash-restore",
-          attr: { type: "button", "aria-label": "\u8FD8\u539F Memo", title: "\u8FD8\u539F Memo" }
-        });
-        (0, import_obsidian22.setIcon)(restoreButton, "rotate-ccw");
-        this.registerDomEvent(restoreButton, "click", async (event) => {
-          event.stopPropagation();
-          await this.plugin.repository.restoreMemo(memo.file);
-          await this.refresh();
-        });
-        trashActions.appendChild(restoreButton);
-        const deleteButton = trashActions.createEl("button", {
-          cls: "clickable-icon obsidian-memos-trash-action obsidian-memos-trash-permanent-delete",
-          attr: { type: "button", "aria-label": "\u6C38\u4E45\u5220\u9664 Memo", title: "\u6C38\u4E45\u5220\u9664 Memo" }
-        });
-        (0, import_obsidian22.setIcon)(deleteButton, "brush");
-        this.registerDomEvent(deleteButton, "click", async (event) => {
-          event.stopPropagation();
-          if (!await confirmAction(this.app, "\u786E\u5B9A\u6C38\u4E45\u5220\u9664\u8FD9\u4E2A Memo \u5417\uFF1F\u6B64\u64CD\u4F5C\u65E0\u6CD5\u64A4\u9500\u3002")) return;
-          await this.plugin.repository.deleteMemo(memo.file);
-          await this.refresh();
-        });
+    if (key && key === this.desktopFeedKey && this.detailCards.length && this.memos.length) {
+      await this.patchDesktopFeed(host, notebookNames, () => sequence === this.refreshSequence && revision === this.detailRevision);
+      if (sequence !== this.refreshSequence || revision !== this.detailRevision) return;
+    } else {
+      const scrollTop = host.scrollTop;
+      this.destroyDetailCards();
+      host.empty();
+      if (this.memos.length === 0) {
+        const empty = host.createDiv({ cls: "obsidian-memos-detail-empty" });
+        empty.createEl("h2", { text: this.showTrash ? "\u56DE\u6536\u7AD9\u4E3A\u7A7A" : "\u6682\u65E0 Memo" });
+        if (!this.showTrash) empty.createEl("p", { text: "\u5728\u4E0A\u65B9\u8F93\u5165\u6846\u5F00\u59CB\u8BB0\u5F55\u3002" });
+        return;
       }
-      const card = new MemoCard(this.app, this, item, this.plugin.repository, memo, {
-        onChanged: () => this.refresh(memo.file.path),
-        onMove: (event) => this.openMoveMenu(memo, event),
-        attachmentService: this.plugin.attachmentService,
-        onEditingChange: (editing) => {
-          this.editingPath = editing ? memo.file.path : void 0;
-        },
-        getPopularTags: () => this.getPopularTags(3),
-        isMobileLayout: () => this.isMobileLayout(),
-        trashMode: this.showTrash,
-        notebookName: notebookNames == null ? void 0 : notebookNames.get(memo.notebookId)
-      });
-      this.detailCards.push(card);
-      await card.render();
+      for (const memo of this.memos) {
+        if (sequence !== this.refreshSequence || revision !== this.detailRevision) return;
+        const { card } = this.createFeedEntry(host, memo, notebookNames == null ? void 0 : notebookNames.get(memo.notebookId));
+        this.detailCards.push(card);
+        await card.render();
+      }
+      if (sequence !== this.refreshSequence || revision !== this.detailRevision) return;
+      host.scrollTop = scrollTop;
+      this.desktopFeedKey = key;
     }
-    host.scrollTop = scrollTop;
     if (this.pendingScrollPath === this.selectedPath && this.pendingScrollPath) {
       this.scrollSelectedIntoView(false);
       this.pendingScrollPath = void 0;
+    }
+  }
+  createFeedEntry(target, memo, notebookName) {
+    const item = target.createDiv({ cls: `obsidian-memos-feed-item${memo.file.path === this.selectedPath ? " is-selected" : ""}` });
+    item.dataset.memoPath = memo.file.path;
+    if (this.showTrash) {
+      const trashActions = item.createDiv({ cls: "obsidian-memos-trash-actions" });
+      const restoreButton = item.createEl("button", {
+        cls: "clickable-icon obsidian-memos-trash-action obsidian-memos-trash-restore",
+        attr: { type: "button", "aria-label": "\u8FD8\u539F Memo", title: "\u8FD8\u539F Memo" }
+      });
+      (0, import_obsidian22.setIcon)(restoreButton, "rotate-ccw");
+      this.registerDomEvent(restoreButton, "click", async (event) => {
+        event.stopPropagation();
+        await this.plugin.repository.restoreMemo(memo.file);
+        await this.refresh();
+      });
+      trashActions.appendChild(restoreButton);
+      const deleteButton = trashActions.createEl("button", {
+        cls: "clickable-icon obsidian-memos-trash-action obsidian-memos-trash-permanent-delete",
+        attr: { type: "button", "aria-label": "\u6C38\u4E45\u5220\u9664 Memo", title: "\u6C38\u4E45\u5220\u9664 Memo" }
+      });
+      (0, import_obsidian22.setIcon)(deleteButton, "brush");
+      this.registerDomEvent(deleteButton, "click", async (event) => {
+        event.stopPropagation();
+        if (!await confirmAction(this.app, "\u786E\u5B9A\u6C38\u4E45\u5220\u9664\u8FD9\u4E2A Memo \u5417\uFF1F\u6B64\u64CD\u4F5C\u65E0\u6CD5\u64A4\u9500\u3002")) return;
+        await this.plugin.repository.deleteMemo(memo.file);
+        await this.refresh();
+      });
+    }
+    const card = new MemoCard(this.app, this, item, this.plugin.repository, memo, {
+      onChanged: () => this.refresh(memo.file.path),
+      onMove: (event) => this.openMoveMenu(memo, event),
+      attachmentService: this.plugin.attachmentService,
+      onEditingChange: (editing) => {
+        if (editing) this.editingPath = memo.file.path;
+        else if (this.editingPath === memo.file.path) this.editingPath = void 0;
+      },
+      getPopularTags: () => this.getPopularTags(3),
+      isMobileLayout: () => this.isMobileLayout(),
+      trashMode: this.showTrash,
+      notebookName
+    });
+    return { card, item };
+  }
+  // Stage changed cards offscreen. Removing a memo and the following vault
+  // notification normally require no Markdown rendering at all.
+  async patchDesktopFeed(host, names, current) {
+    const existing = /* @__PURE__ */ new Map();
+    this.detailCards.forEach((card, index) => {
+      const item = host.children[index];
+      existing.set(item.dataset.memoPath, { card, item });
+    });
+    const next = [];
+    const staged = [];
+    let staging;
+    try {
+      for (const memo of this.memos) {
+        const previous = existing.get(memo.file.path);
+        const name = names == null ? void 0 : names.get(memo.notebookId);
+        if (previous == null ? void 0 : previous.card.canReuse(memo, name)) {
+          next.push(previous);
+        } else {
+          if (!staging) {
+            staging = host.ownerDocument.createElement("div");
+            staging.hidden = true;
+            host.after(staging);
+          }
+          const entry = this.createFeedEntry(staging, memo, name);
+          staged.push(entry.card);
+          await entry.card.render();
+          if (!current()) return;
+          next.push(entry);
+        }
+      }
+      if (next.length === existing.size && next.every(({ card }, i) => card === this.detailCards[i])) {
+        for (const { item } of next) item.toggleClass("is-selected", item.dataset.memoPath === this.selectedPath);
+        return;
+      }
+      const keep = new Set(next.map((entry) => entry.card));
+      const top = host.getBoundingClientRect().top;
+      const anchor = next.length < existing.size ? Array.from(existing.values()).find(({ item }) => item.getBoundingClientRect().bottom > top) : void 0;
+      const offset = anchor == null ? void 0 : anchor.item.getBoundingClientRect().top;
+      for (const { card, item } of existing.values()) {
+        if (keep.has(card)) continue;
+        card.destroy();
+        item.remove();
+      }
+      next.forEach(({ item }, index) => {
+        const at = host.children[index];
+        if (at !== item) host.insertBefore(item, at != null ? at : null);
+        item.toggleClass("is-selected", item.dataset.memoPath === this.selectedPath);
+      });
+      this.detailCards = next.map((entry) => entry.card);
+      staged.length = 0;
+      if (anchor && keep.has(anchor.card) && offset !== void 0) {
+        const delta = anchor.item.getBoundingClientRect().top - offset;
+        if (delta) host.scrollTop += delta;
+      }
+    } finally {
+      staging == null ? void 0 : staging.remove();
+      for (const card of staged) card.destroy();
     }
   }
   selectMemo(memo) {
@@ -5221,7 +5312,14 @@ var MemosView = class extends import_obsidian22.ItemView {
     this.updateLayoutState();
     this.updateSelectedFeedItem();
     this.pendingScrollPath = memo.file.path;
-    window.requestAnimationFrame(() => this.scrollSelectedIntoView(false));
+    window.requestAnimationFrame(() => {
+      if (this.isMobileLayout()) {
+        this.scrollSelectedIntoView(false);
+      } else if (this.pendingScrollPath === memo.file.path && this.selectedPath === memo.file.path) {
+        this.scrollSelectedIntoView(false);
+        this.pendingScrollPath = void 0;
+      }
+    });
   }
   getLockedNotebookIds() {
     var _a;
@@ -5273,7 +5371,10 @@ var MemosView = class extends import_obsidian22.ItemView {
     }
     (_b = this.listCountLabel) == null ? void 0 : _b.setText(this.memos.length === this.allMemos.length ? String(this.memos.length) : `${this.memos.length}/${this.allMemos.length}`);
     (_c = this.memoList) == null ? void 0 : _c.setMemos(this.sidebarOrder(this.memos), this.selectedPath);
+    const sidebar = this.mobileNotebookList && !this.isMobileLayout() ? this.mobileNotebookList : void 0;
+    const sidebarTop = sidebar == null ? void 0 : sidebar.scrollTop;
     if (typeof this.renderMobileLibrary === "function") this.renderMobileLibrary();
+    if (sidebar && sidebarTop !== void 0) sidebar.scrollTop = sidebarTop;
     this.updateLayoutState();
     await this.renderDetail(sequence);
   }
@@ -5488,6 +5589,7 @@ var MemosView = class extends import_obsidian22.ItemView {
     (_b = (_a = this.detailContentEl) == null ? void 0 : _a.querySelector(".obsidian-memos-composer__input")) == null ? void 0 : _b.focus();
   }
   destroyDetailCards() {
+    this.desktopFeedKey = void 0;
     for (const card of this.detailCards) card.destroy();
     this.detailCards = [];
   }

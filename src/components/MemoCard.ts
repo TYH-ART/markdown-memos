@@ -157,6 +157,18 @@ export class MemoCard {
     return this.memo.file.path;
   }
 
+  public canReuse(memo: MemoRecord, notebookName?: string): boolean {
+    if (this.article.hasClass("is-editing") || this.memo.file !== memo.file ||
+        this.options.notebookName !== notebookName || this.memo.content !== memo.content) return false;
+    // TFile is mutable and links back to the vault. Compare only memo data.
+    const snapshot = (record: MemoRecord) => JSON.stringify({ ...record, file: undefined, content: undefined });
+    try {
+      return snapshot(this.memo) === snapshot(memo);
+    } catch {
+      return false;
+    }
+  }
+
   public expand(): void {
     this.enterReadingMode();
     void this.startEditing();

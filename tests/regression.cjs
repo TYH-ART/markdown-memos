@@ -1414,3 +1414,109 @@ test('The cover switches from the receive arrow to a byte-based sector and then 
   assert.deepEqual(host.children.map(el => el.tag), ['video']);
   assert.equal(host.children[0].attrs.src, video.path);
 });
+
+function feedFixture(mobile = false) {
+  const env = { obsidian: { ItemView: class {}, Modal: class {}, FuzzySuggestModal: class {}, PluginSettingTab: class {} },
+    window: { requestAnimationFrame: fn => fn() } };
+  const { MemosView } = load('src/views/MemosView.ts', env);
+  const { MemoCard } = load('src/components/MemoCard.ts', env);
+  const host = {
+    children: [], scrollTop: 0, clears: 0, renders: 0, destroyed: [],
+    ownerDocument: { createElement: () => ({ children: [], remove() { this.isConnected = false; } }) },
+    after(node) { assert.ok(node.hidden); node.isConnected = true; },
+    empty() { this.clears++; this.children = []; this.scrollTop = 0; },
+    getBoundingClientRect: () => ({ top: 0 }),
+    insertBefore(item, at) {
+      item.remove();
+      this.children.splice(at ? this.children.indexOf(at) : this.children.length, 0, item);
+    },
+  };
+  const view = new MemosView({}, { settings: { activeMemoNotebookId: 'default' } });
+  Object.assign(view, {
+    isMobileLayout: () => mobile, detailContentEl: { querySelector: () => host },
+    memos: ['a','b','c','d','e','f'].map(path => ({ file: { path }, content: path, notebookId: 'default' })),
+    updateLayoutState() {}, updateSelectedFeedItem() {}, scrollSelectedIntoView() { this.scrolls = (this.scrolls || 0) + 1; },
+    createFeedEntry(target, memo, notebookName) {
+      const item = {
+        dataset: { memoPath: memo.file.path },
+        getBoundingClientRect() {
+          const top = host.children.indexOf(this) * 100 - host.scrollTop;
+          return { top, bottom: top + 100 };
+        },
+        remove() { const i = host.children.indexOf(this); if (i >= 0) host.children.splice(i, 1); },
+        toggleClass(name, selected) { this.selected = selected; },
+      };
+      target.children.push(item);
+      const card = {
+        memo, options: { notebookName }, article: { hasClass: () => false },
+        canReuse: MemoCard.prototype.canReuse,
+        async render() { assert.ok(target === host || target.isConnected); host.renders++; },
+        destroy() { host.destroyed.push(memo.file.path); },
+      };
+      return { item, card };
+    },
+  });
+  return { host, view };
+}
+
+test('Desktop move/delete and vault echoes retain surviving nodes and the visible reading position', async () => {
+  const { view, host } = feedFixture();
+  await view.renderDetail(0);
+  const [a,b,c,d,e,f] = host.children;
+  view.selectMemo(view.memos[2]);
+  host.scrollTop = 225;
+  view.memos = view.memos.filter(m => m.file.path !== 'a');
+  await view.renderDetail(0);
+  assert.equal(c.getBoundingClientRect().top, -25);
+  assert.equal(host.scrollTop, 125);
+  view.memos = view.memos.filter(m => m.file.path !== 'd');
+  await view.renderDetail(0);
+  view.memos = view.memos.map(m => ({ ...m }));
+  await view.renderDetail(0);
+  assert.deepEqual(host.children, [b,c,e,f]);
+  assert.equal(host.scrollTop, 125);
+  assert.equal(host.renders, 6);
+  assert.equal(host.clears, 1);
+  assert.deepEqual(host.destroyed, ['a','d']);
+  assert.equal(view.scrolls, 1);
+  assert.ok(c.selected);
+});
+
+test('Desktop search replaces only a moved memo and accepts an external edit', async () => {
+  const { view, host } = feedFixture();
+  view.searchQuery = 'match';
+  view.plugin.settings.memoNotebooks = [{ id: 'default', name: 'A' }, { id: 'work', name: 'B' }];
+  await view.renderDetail(0);
+  const first = host.children[0];
+  const moved = { ...view.memos[2], notebookId: 'work' };
+  view.memos = [moved, ...view.memos.filter(m => m.file !== moved.file)];
+  await view.renderDetail(0);
+  assert.equal(view.detailCards[0].options.notebookName, 'B');
+  assert.equal(host.children[1], first);
+  view.memos[0] = { ...moved, content: 'changed elsewhere' };
+  await view.renderDetail(0);
+  assert.equal(view.detailCards[0].memo.content, 'changed elsewhere');
+  assert.equal(host.renders, 8);
+  assert.equal(host.clears, 1);
+});
+
+test('Superseded desktop render discards staged updates without clearing the live feed', async () => {
+  const { view, host } = feedFixture();
+  await view.renderDetail(0);
+  const original = host.children[0];
+  view.memos[0] = { ...view.memos[0], content: 'obsolete' };
+  const pending = view.renderDetail(0);
+  view.refreshSequence++;
+  await pending;
+  assert.equal(host.children[0], original);
+  assert.deepEqual(host.destroyed, ['a']);
+});
+
+test('Mobile refresh still uses the full mobile rendering path', async () => {
+  const { view, host } = feedFixture(true);
+  await view.renderDetail(0);
+  view.memos.shift();
+  await view.renderDetail(0);
+  assert.equal(host.clears, 2);
+  assert.equal(host.renders, 11);
+});
