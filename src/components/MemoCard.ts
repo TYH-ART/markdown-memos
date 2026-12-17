@@ -261,7 +261,7 @@ export class MemoCard {
         }
         this.highlightInlineTags(content);
       } catch (error) {
-        console.warn(`[Markdown Memos] Markdown 渲染失败：${this.memo.file.path}`, error);
+        console.warn(`[MemoLeaf] Markdown 渲染失败：${this.memo.file.path}`, error);
         content.empty();
         content.createEl("pre", { text: parts.body });
       }
@@ -519,7 +519,7 @@ export class MemoCard {
       await this.repository.updateMemo(this.memo.file, draft);
       this.lastPersistedContent = draft;
     }).catch((error) => {
-      console.error(`[Markdown Memos] 自动保存失败：${this.memo.file.path}`, error);
+      console.error(`[MemoLeaf] 自动保存失败：${this.memo.file.path}`, error);
       new Notice(`自动保存失败：${errorMessage(error)}`);
     });
     return this.editSaveQueue;
@@ -642,7 +642,7 @@ export class MemoCard {
       await this.repository.trashMemo(this.memo.file);
       await this.options.onChanged();
     } catch (error) {
-      console.error(`[Markdown Memos] 移入回收站失败：${this.memo.file.path}`, error);
+      console.error(`[MemoLeaf] 移入回收站失败：${this.memo.file.path}`, error);
       new Notice(`移入回收站失败：${errorMessage(error)}`);
     }
   }
@@ -652,7 +652,7 @@ export class MemoCard {
       await this.repository.trashMemo(this.memo.file);
       await this.options.onChanged();
     } catch (error) {
-      console.error(`[Markdown Memos] 删除失败：${this.memo.file.path}`, error);
+      console.error(`[MemoLeaf] 删除失败：${this.memo.file.path}`, error);
       new Notice(`删除失败：${errorMessage(error)}`);
     }
   }
@@ -662,7 +662,7 @@ export class MemoCard {
       await action();
       await this.options.onChanged();
     } catch (error) {
-      console.error(`[Markdown Memos] ${label}`, error);
+      console.error(`[MemoLeaf] ${label}`, error);
       new Notice(`${label}：${errorMessage(error)}`);
     }
   }

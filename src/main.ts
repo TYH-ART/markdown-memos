@@ -37,7 +37,7 @@ export default class ObsidianMemosPlugin extends Plugin {
     this.registerView(MEMOS_VIEW_TYPE, (leaf) => new MemosView(leaf, this));
     // `book-open` is part of Obsidian's stable built-in icon set and remains visible
     // across desktop/mobile icon registries (unlike some newer Lucide aliases).
-    this.addRibbonIcon("book-open", "打开 Markdown Memos", () => void this.openMemosView());
+    this.addRibbonIcon("book-open", "打开 MemoLeaf", () => void this.openMemosView());
     this.addCommand({
       id: "open-memos-view",
       name: "Open memos view",
@@ -96,8 +96,8 @@ export default class ObsidianMemosPlugin extends Plugin {
       await leaf.setViewState({ type: MEMOS_VIEW_TYPE, active: true });
       this.app.workspace.setActiveLeaf(leaf, { focus: true });
     } catch (error) {
-      console.error("[Markdown Memos] 打开 View 失败。", error);
-      new Notice(`打开 Markdown Memos 失败：${errorMessage(error)}`);
+      console.error("[MemoLeaf] 打开 View 失败。", error);
+      new Notice(`打开 MemoLeaf 失败：${errorMessage(error)}`);
     }
   }
 
@@ -126,7 +126,7 @@ export default class ObsidianMemosPlugin extends Plugin {
     try {
       await this.repository.writeSyncedNotebooks(this.settings.memoNotebooks, this.settings.notebooksUpdatedAt);
     } catch (error) {
-      console.warn("[Markdown Memos] 写入备忘录同步索引失败。", error);
+      console.warn("[MemoLeaf] 写入备忘录同步索引失败。", error);
     }
   }
 
@@ -149,7 +149,7 @@ export default class ObsidianMemosPlugin extends Plugin {
         try {
           await this.repository.writeSyncedNotebooks(this.settings.memoNotebooks, localUpdatedAt);
         } catch (error) {
-          console.warn("[Markdown Memos] 更新备忘录同步索引失败。", error);
+          console.warn("[MemoLeaf] 更新备忘录同步索引失败。", error);
         }
       }
     } else if (!isDefaultNotebookList(this.settings.memoNotebooks) || (memos && memos.length > 0)) {
@@ -161,7 +161,7 @@ export default class ObsidianMemosPlugin extends Plugin {
       try {
         await this.repository.writeSyncedNotebooks(this.settings.memoNotebooks, timestamp);
       } catch (error) {
-        console.warn("[Markdown Memos] 初始化备忘录同步索引失败。", error);
+        console.warn("[MemoLeaf] 初始化备忘录同步索引失败。", error);
       }
     }
 

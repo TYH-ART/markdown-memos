@@ -296,7 +296,7 @@ var OriginalTransfers = class {
         const response = await (0, import_obsidian3.requestUrl)({ url: original.url, headers: { Range: `bytes=${start}-${end}` }, throw: false });
         const range = (_b = response.headers["content-range"]) != null ? _b : response.headers["Content-Range"];
         if (response.status !== 206 || range !== `bytes ${start}-${end}/${size}` || response.arrayBuffer.byteLength !== end - start + 1) {
-          throw new Error(`\u539F\u6587\u4EF6\u5206\u6BB5\u63A5\u6536\u5931\u8D25\uFF08HTTP ${response.status}\uFF09\uFF0C\u8BF7\u68C0\u67E5 WXbridge \u8FDE\u63A5\u5E76\u91CD\u8BD5`);
+          throw new Error(`\u539F\u6587\u4EF6\u5206\u6BB5\u63A5\u6536\u5931\u8D25\uFF08HTTP ${response.status}\uFF09\uFF0C\u8BF7\u68C0\u67E5 OBbridge \u8FDE\u63A5\u5E76\u91CD\u8BD5`);
         }
         if ((0, import_obsidian3.requireApiVersion)("1.12.3")) await adapter.appendBinary(partial, response.arrayBuffer);
         else legacyBuffer == null ? void 0 : legacyBuffer.set(new Uint8Array(response.arrayBuffer), start);
@@ -613,7 +613,7 @@ var MemoRepository = class {
         }
         return;
       }
-      console.warn(`[Markdown Memos] \u65E0\u6CD5\u8BFB\u53D6 ${(_b = (_a = files[index]) == null ? void 0 : _a.path) != null ? _b : "\u672A\u77E5\u6587\u4EF6"}\uFF0C\u5DF2\u8DF3\u8FC7\u3002`, result.reason);
+      console.warn(`[MemoLeaf] \u65E0\u6CD5\u8BFB\u53D6 ${(_b = (_a = files[index]) == null ? void 0 : _a.path) != null ? _b : "\u672A\u77E5\u6587\u4EF6"}\uFF0C\u5DF2\u8DF3\u8FC7\u3002`, result.reason);
     });
     return memos.sort((left, right) => {
       const createdDifference = right.created.getTime() - left.created.getTime();
@@ -657,7 +657,7 @@ var MemoRepository = class {
       const updatedAt = typeof rawUpdatedAt === "number" && Number.isFinite(rawUpdatedAt) ? rawUpdatedAt : (_b = (_a = existing.stat) == null ? void 0 : _a.mtime) != null ? _b : 0;
       return { notebooks, updatedAt };
     } catch (error) {
-      console.warn("[Markdown Memos] \u8BFB\u53D6\u5907\u5FD8\u5F55\u540C\u6B65\u7D22\u5F15\u5931\u8D25\u3002", error);
+      console.warn("[MemoLeaf] \u8BFB\u53D6\u5907\u5FD8\u5F55\u540C\u6B65\u7D22\u5F15\u5931\u8D25\u3002", error);
       return void 0;
     }
   }
@@ -679,7 +679,7 @@ var MemoRepository = class {
         updatedAt,
         notebooks: cleaned
       },
-      "\u6B64\u6587\u4EF6\u7531 Markdown Memos \u81EA\u52A8\u7EF4\u62A4\uFF0C\u7528\u4E8E\u8DE8\u8BBE\u5907\u540C\u6B65\u5907\u5FD8\u5F55\u5206\u7EC4\u3002",
+      "\u6B64\u6587\u4EF6\u7531 MemoLeaf \u81EA\u52A8\u7EF4\u62A4\uFF0C\u7528\u4E8E\u8DE8\u8BBE\u5907\u540C\u6B65\u5907\u5FD8\u5F55\u5206\u7EC4\u3002",
       false
     );
     const path = this.getNotebooksFilePath();
@@ -3748,7 +3748,7 @@ var MemoCard = class {
         }
         this.highlightInlineTags(content);
       } catch (error) {
-        console.warn(`[Markdown Memos] Markdown \u6E32\u67D3\u5931\u8D25\uFF1A${this.memo.file.path}`, error);
+        console.warn(`[MemoLeaf] Markdown \u6E32\u67D3\u5931\u8D25\uFF1A${this.memo.file.path}`, error);
         content.empty();
         content.createEl("pre", { text: parts.body });
       }
@@ -4010,7 +4010,7 @@ var MemoCard = class {
       await this.repository.updateMemo(this.memo.file, draft);
       this.lastPersistedContent = draft;
     }).catch((error) => {
-      console.error(`[Markdown Memos] \u81EA\u52A8\u4FDD\u5B58\u5931\u8D25\uFF1A${this.memo.file.path}`, error);
+      console.error(`[MemoLeaf] \u81EA\u52A8\u4FDD\u5B58\u5931\u8D25\uFF1A${this.memo.file.path}`, error);
       new import_obsidian19.Notice(`\u81EA\u52A8\u4FDD\u5B58\u5931\u8D25\uFF1A${errorMessage(error)}`);
     });
     return this.editSaveQueue;
@@ -4122,7 +4122,7 @@ var MemoCard = class {
       await this.repository.trashMemo(this.memo.file);
       await this.options.onChanged();
     } catch (error) {
-      console.error(`[Markdown Memos] \u79FB\u5165\u56DE\u6536\u7AD9\u5931\u8D25\uFF1A${this.memo.file.path}`, error);
+      console.error(`[MemoLeaf] \u79FB\u5165\u56DE\u6536\u7AD9\u5931\u8D25\uFF1A${this.memo.file.path}`, error);
       new import_obsidian19.Notice(`\u79FB\u5165\u56DE\u6536\u7AD9\u5931\u8D25\uFF1A${errorMessage(error)}`);
     }
   }
@@ -4131,7 +4131,7 @@ var MemoCard = class {
       await this.repository.trashMemo(this.memo.file);
       await this.options.onChanged();
     } catch (error) {
-      console.error(`[Markdown Memos] \u5220\u9664\u5931\u8D25\uFF1A${this.memo.file.path}`, error);
+      console.error(`[MemoLeaf] \u5220\u9664\u5931\u8D25\uFF1A${this.memo.file.path}`, error);
       new import_obsidian19.Notice(`\u5220\u9664\u5931\u8D25\uFF1A${errorMessage(error)}`);
     }
   }
@@ -4140,7 +4140,7 @@ var MemoCard = class {
       await action();
       await this.options.onChanged();
     } catch (error) {
-      console.error(`[Markdown Memos] ${label}`, error);
+      console.error(`[MemoLeaf] ${label}`, error);
       new import_obsidian19.Notice(`${label}\uFF1A${errorMessage(error)}`);
     }
   }
@@ -4464,7 +4464,7 @@ var MemoComposer = class {
         if (activeElement instanceof HTMLElement && this.container.contains(activeElement)) activeElement.blur();
       }
     } catch (error) {
-      console.error("[Markdown Memos] \u521B\u5EFA Memo \u5931\u8D25\u3002", error);
+      console.error("[MemoLeaf] \u521B\u5EFA Memo \u5931\u8D25\u3002", error);
       new import_obsidian20.Notice(`\u521B\u5EFA Memo \u5931\u8D25\uFF1A${errorMessage(error)}`);
     } finally {
       this.setSubmitting(false);
@@ -4930,7 +4930,7 @@ var MemosView = class extends import_obsidian23.ItemView {
     return MEMOS_VIEW_TYPE;
   }
   getDisplayText() {
-    return "Markdown Memos";
+    return "MemoLeaf";
   }
   getIcon() {
     return "book-open";
@@ -4988,7 +4988,7 @@ var MemosView = class extends import_obsidian23.ItemView {
       this.updateTagOptions();
       await this.applyCurrentFilters(preferredPath, sequence);
     } catch (error) {
-      console.error("[Markdown Memos] \u8BFB\u53D6 Memo \u5217\u8868\u5931\u8D25\u3002", error);
+      console.error("[MemoLeaf] \u8BFB\u53D6 Memo \u5217\u8868\u5931\u8D25\u3002", error);
       (_b = this.detailContentEl) == null ? void 0 : _b.empty();
       (_c = this.detailContentEl) == null ? void 0 : _c.createDiv({ cls: "obsidian-memos-status is-error", text: "\u65E0\u6CD5\u8BFB\u53D6 Memo \u5217\u8868\uFF0C\u8BF7\u67E5\u770B\u5F00\u53D1\u8005\u63A7\u5236\u53F0\u3002" });
     }
@@ -5009,7 +5009,7 @@ var MemosView = class extends import_obsidian23.ItemView {
     (0, import_obsidian23.setIcon)(mobileRefreshButton, "refresh-cw");
     this.registerDomEvent(mobileRefreshButton, "click", () => void this.refresh());
     const title = toolbar.createDiv({ cls: "obsidian-memos-toolbar__title" });
-    title.createEl("strong", { text: "Markdown Memos" });
+    title.createEl("strong", { text: "MemoLeaf" });
     this.folderLabel = title.createSpan({ cls: "obsidian-memos-toolbar__folder", text: this.plugin.repository.folder });
     const toolbarActions = toolbar.createDiv({ cls: "obsidian-memos-toolbar__actions" });
     const searchShell = toolbarActions.createDiv({ cls: "obsidian-memos-toolbar__search-shell" });
@@ -5102,7 +5102,7 @@ var MemosView = class extends import_obsidian23.ItemView {
     this.registerDomEvent(this.mobileTrashButton, "click", () => void this.openTrash());
     this.mobileSettingsButton = libraryFooter.createEl("button", {
       cls: "obsidian-memos-mobile-library__settings clickable-icon",
-      attr: { type: "button", "aria-label": "Markdown Memos \u8BBE\u7F6E" }
+      attr: { type: "button", "aria-label": "MemoLeaf \u8BBE\u7F6E" }
     });
     libraryFooter.prepend(this.mobileSettingsButton);
     (0, import_obsidian23.setIcon)(this.mobileSettingsButton, "settings");
@@ -5935,7 +5935,7 @@ var MemosView = class extends import_obsidian23.ItemView {
       }
       await this.refresh();
     } catch (error) {
-      console.error("[Markdown Memos] \u5220\u9664\u5931\u8D25\u3002", error);
+      console.error("[MemoLeaf] \u5220\u9664\u5931\u8D25\u3002", error);
       new import_obsidian23.Notice("\u5220\u9664\u5931\u8D25");
     }
   }
@@ -5944,7 +5944,7 @@ var MemosView = class extends import_obsidian23.ItemView {
       await this.plugin.repository.toggleTaskCompleted(memo.file);
       await this.refresh(memo.file.path);
     } catch (error) {
-      console.error("[Markdown Memos] \u66F4\u65B0\u4EFB\u52A1\u5931\u8D25\u3002", error);
+      console.error("[MemoLeaf] \u66F4\u65B0\u4EFB\u52A1\u5931\u8D25\u3002", error);
       new import_obsidian23.Notice("\u66F4\u65B0\u4EFB\u52A1\u5931\u8D25\uFF0C\u8BF7\u67E5\u770B\u5F00\u53D1\u8005\u63A7\u5236\u53F0");
     }
   }
@@ -6226,7 +6226,7 @@ var ObsidianMemosPlugin = class extends import_obsidian24.Plugin {
     this.repository = new MemoRepository(this.app, () => this.settings, () => this.saveSettings());
     this.attachmentService = new AttachmentService(this.app, this.repository, () => this.settings);
     this.registerView(MEMOS_VIEW_TYPE, (leaf) => new MemosView(leaf, this));
-    this.addRibbonIcon("book-open", "\u6253\u5F00 Markdown Memos", () => void this.openMemosView());
+    this.addRibbonIcon("book-open", "\u6253\u5F00 MemoLeaf", () => void this.openMemosView());
     this.addCommand({
       id: "open-memos-view",
       name: "Open memos view",
@@ -6283,8 +6283,8 @@ var ObsidianMemosPlugin = class extends import_obsidian24.Plugin {
       await leaf.setViewState({ type: MEMOS_VIEW_TYPE, active: true });
       this.app.workspace.setActiveLeaf(leaf, { focus: true });
     } catch (error) {
-      console.error("[Markdown Memos] \u6253\u5F00 View \u5931\u8D25\u3002", error);
-      new import_obsidian24.Notice(`\u6253\u5F00 Markdown Memos \u5931\u8D25\uFF1A${errorMessage(error)}`);
+      console.error("[MemoLeaf] \u6253\u5F00 View \u5931\u8D25\u3002", error);
+      new import_obsidian24.Notice(`\u6253\u5F00 MemoLeaf \u5931\u8D25\uFF1A${errorMessage(error)}`);
     }
   }
   scheduleViewRefresh() {
@@ -6310,7 +6310,7 @@ var ObsidianMemosPlugin = class extends import_obsidian24.Plugin {
     try {
       await this.repository.writeSyncedNotebooks(this.settings.memoNotebooks, this.settings.notebooksUpdatedAt);
     } catch (error) {
-      console.warn("[Markdown Memos] \u5199\u5165\u5907\u5FD8\u5F55\u540C\u6B65\u7D22\u5F15\u5931\u8D25\u3002", error);
+      console.warn("[MemoLeaf] \u5199\u5165\u5907\u5FD8\u5F55\u540C\u6B65\u7D22\u5F15\u5931\u8D25\u3002", error);
     }
   }
   async syncNotebooksFromVault(memos) {
@@ -6332,7 +6332,7 @@ var ObsidianMemosPlugin = class extends import_obsidian24.Plugin {
         try {
           await this.repository.writeSyncedNotebooks(this.settings.memoNotebooks, localUpdatedAt);
         } catch (error) {
-          console.warn("[Markdown Memos] \u66F4\u65B0\u5907\u5FD8\u5F55\u540C\u6B65\u7D22\u5F15\u5931\u8D25\u3002", error);
+          console.warn("[MemoLeaf] \u66F4\u65B0\u5907\u5FD8\u5F55\u540C\u6B65\u7D22\u5F15\u5931\u8D25\u3002", error);
         }
       }
     } else if (!isDefaultNotebookList(this.settings.memoNotebooks) || memos && memos.length > 0) {
@@ -6344,7 +6344,7 @@ var ObsidianMemosPlugin = class extends import_obsidian24.Plugin {
       try {
         await this.repository.writeSyncedNotebooks(this.settings.memoNotebooks, timestamp);
       } catch (error) {
-        console.warn("[Markdown Memos] \u521D\u59CB\u5316\u5907\u5FD8\u5F55\u540C\u6B65\u7D22\u5F15\u5931\u8D25\u3002", error);
+        console.warn("[MemoLeaf] \u521D\u59CB\u5316\u5907\u5FD8\u5F55\u540C\u6B65\u7D22\u5F15\u5931\u8D25\u3002", error);
       }
     }
     if (memos) {

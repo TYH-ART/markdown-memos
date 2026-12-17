@@ -271,7 +271,7 @@ export class MemoComposer {
         if (activeElement instanceof HTMLElement && this.container.contains(activeElement)) activeElement.blur();
       }
     } catch (error) {
-      console.error("[Markdown Memos] 创建 Memo 失败。", error);
+      console.error("[MemoLeaf] 创建 Memo 失败。", error);
       new Notice(`创建 Memo 失败：${errorMessage(error)}`);
     } finally {
       this.setSubmitting(false);

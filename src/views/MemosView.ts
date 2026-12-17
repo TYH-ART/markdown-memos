@@ -68,7 +68,7 @@ export class MemosView extends ItemView {
   }
 
   public getDisplayText(): string {
-    return "Markdown Memos";
+    return "MemoLeaf";
   }
 
   public override getIcon(): string {
@@ -132,7 +132,7 @@ export class MemosView extends ItemView {
       this.updateTagOptions();
       await this.applyCurrentFilters(preferredPath, sequence);
     } catch (error) {
-      console.error("[Markdown Memos] 读取 Memo 列表失败。", error);
+      console.error("[MemoLeaf] 读取 Memo 列表失败。", error);
       this.detailContentEl?.empty();
       this.detailContentEl?.createDiv({ cls: "obsidian-memos-status is-error", text: "无法读取 Memo 列表，请查看开发者控制台。" });
     }
@@ -155,7 +155,7 @@ export class MemosView extends ItemView {
     this.registerDomEvent(mobileRefreshButton, "click", () => void this.refresh());
 
     const title = toolbar.createDiv({ cls: "obsidian-memos-toolbar__title" });
-    title.createEl("strong", { text: "Markdown Memos" });
+    title.createEl("strong", { text: "MemoLeaf" });
     this.folderLabel = title.createSpan({ cls: "obsidian-memos-toolbar__folder", text: this.plugin.repository.folder });
 
     const toolbarActions = toolbar.createDiv({ cls: "obsidian-memos-toolbar__actions" });
@@ -251,7 +251,7 @@ export class MemosView extends ItemView {
     this.registerDomEvent(this.mobileTrashButton, "click", () => void this.openTrash());
     this.mobileSettingsButton = libraryFooter.createEl("button", {
       cls: "obsidian-memos-mobile-library__settings clickable-icon",
-      attr: { type: "button", "aria-label": "Markdown Memos 设置" },
+      attr: { type: "button", "aria-label": "MemoLeaf 设置" },
     });
     libraryFooter.prepend(this.mobileSettingsButton);
     setIcon(this.mobileSettingsButton, "settings");
@@ -1114,7 +1114,7 @@ export class MemosView extends ItemView {
       }
       await this.refresh();
     } catch (error) {
-      console.error("[Markdown Memos] 删除失败。", error);
+      console.error("[MemoLeaf] 删除失败。", error);
       new Notice("删除失败");
     }
   }
@@ -1124,7 +1124,7 @@ export class MemosView extends ItemView {
       await this.plugin.repository.toggleTaskCompleted(memo.file);
       await this.refresh(memo.file.path);
     } catch (error) {
-      console.error("[Markdown Memos] 更新任务失败。", error);
+      console.error("[MemoLeaf] 更新任务失败。", error);
       new Notice("更新任务失败，请查看开发者控制台");
     }
   }

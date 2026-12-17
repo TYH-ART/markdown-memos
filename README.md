@@ -1,77 +1,84 @@
-# Markdown Memos
+![A paper boat carrying a new leaf across a mountain lake](https://raw.githubusercontent.com/TYH-ART/markdown-memos/main/docs/memoleaf.png)
 
-Markdown Memos is a local-first quick-capture plugin that stores every memo as a plain Markdown file. It provides a fast memo composer, a searchable card timeline, tags, tasks, and file attachments without requiring a database or a remote service.
+<h1 align="center">MemoLeaf</h1>
 
-## Features
+<p align="center"><strong>One memo, one Markdown file.</strong><br>
+Capture a thought on your phone. Pick it up on your desktop.</p>
 
-- Capture notes and tasks with a persistent quick composer.
-- Store one memo per Markdown file with standard YAML frontmatter.
-- Search, filter by tags, pin, edit, archive, and safely delete memos.
-- Attach images, video, audio, and other files inside your vault.
-- Use desktop and mobile layouts with light and dark themes.
+<p align="center">
+  <a href="https://obsidian.md/plugins?id=markdown-memos">Install in Obsidian</a> ·
+  <a href="https://github.com/TYH-ART/markdown-memos/releases/latest">Download</a> ·
+  <a href="https://github.com/TYH-ART/markdown-memos/blob/main/docs/OBbridge.md">Setup guide</a> ·
+  <a href="https://github.com/TYH-ART/wxbridge">OBbridge</a> ·
+  <a href="https://github.com/TYH-ART/markdown-memos/releases">Changelog</a> ·
+  <a href="https://github.com/TYH-ART/markdown-memos/issues">Feedback</a>
+</p>
 
-The plugin is designed for Obsidian vaults and keeps your data portable as ordinary Markdown files.
+Snap a photo of the whiteboard, add a task for Friday, and find both next week by searching for the project name. MemoLeaf brings notes, tasks, and attachments together in a searchable timeline inside Obsidian. Each card is a Markdown file you can open, edit, and keep even if you remove the plugin.
 
-## 中文说明
+**Free and open source** · Obsidian 1.8.7+ · Windows, macOS, iPhone, and Android
 
-一个以 Obsidian Vault 为唯一数据源的快速记录插件。它提供 Memos 风格的顶部输入框与单列卡片流，同时坚持“一条 Memo 一个 Markdown 文件”。插件 ID 为 `markdown-memos`，不会与社区插件 Thino（旧 `obsidian-memos` ID）冲突。
+> Already using **Markdown Memos**? Update in place. The name has changed to MemoLeaf. Your notes, settings, and plugin ID stay the same.
 
-## MVP 功能
+## Write your first memo
 
-- 独立 Memos View、Ribbon 入口和 `Open memos view` 命令
-- 点击 `NOTE` 或按 `Cmd/Ctrl + Enter` 发布
-- 每条 Memo 保存为 `YYYYMMDD-HHmmss.md`，同秒写入自动添加唯一后缀
-- 标准 YAML Frontmatter：`created`、`modified`、`pinned`、`source`
-- Markdown 原生渲染与 Obsidian 标签 Chip
-- 编辑原文件、在 Obsidian 中打开原文件、通过 Obsidian 回收站安全删除
-- 监听 Vault 的创建、修改、删除、重命名，以及 MetadataCache 标签变化
-- 可配置保存目录，默认 `Memos`
-- 跟随 Obsidian 深色/浅色主题，支持桌面端与移动端布局
-- Apple Notes 风格双栏浏览，列表可左右切换、折叠和拖动调宽
-- 标签筛选、即时搜索、置顶与日期分组
-- 普通 Memo / 任务切换和任务完成状态
-- 外部附件导入、Vault 文件链接，以及图片、视频、音频和通用文件卡
-- Memos 风格右键菜单：复制、引用、分享、归档、发送到文件等
+1. Open **Settings → Community plugins → Browse**, search for **MemoLeaf**, then install and enable it. If the old name still appears, search for **Markdown Memos**.
+2. Select the book icon in the ribbon or run **Open memos view** from the command palette.
+3. Type “Send the revised quote on Friday #work” in the composer. Select the checklist icon to make it a task and **+** to attach the quote.
+4. Select **NOTE** or press **Ctrl + Enter** on Windows or **Cmd + Enter** on Mac. Later, select `#work` to find the task and check it off.
 
-## 数据格式
+## Work with your timeline
 
-```markdown
----
-created: 2026-08-30T15:03:01+08:00
-modified: 2026-08-30T15:03:01+08:00
-pinned: false
-source: markdown-memos
----
+| What you want to do | How it works |
+| --- | --- |
+| Capture an idea | Type in the composer, paste a screenshot, or pick a tag with **#**. Customize the three suggested tags in settings. |
+| Organize a project | Group related memos in a notebook, pin key decisions, and move cards between notebooks. On desktop, resize the list, collapse it, or move it to either side. |
+| Return to a passage | Search for a phrase or filter by tag. Double-click or double-tap the text to edit it in place. Changes save automatically. |
+| Review photos | Open a thumbnail and use the arrows to browse the other photos in that memo. On mobile, long-press to save or share. |
+| Keep files together | Import files from your device or link files already in your vault. Right-click or long-press an attachment for available actions. |
+| Recover a memo | Restore a deleted card from the trash before you empty it. |
 
-谷歌账号
-abc@gmail.com
-#账号
-```
+## Use MemoLeaf with your own services
 
-插件不使用数据库，也不依赖 Memos 服务端。卸载插件后，所有内容仍是普通的 Obsidian Markdown 文件。
+Local capture works offline without an account. Add a service when you want to share a vault across devices or save messages from WeChat.
 
-附件默认由插件统一保存到 `Memos/_attachments/`。该目录位于 Vault 内，可由 Obsidian 索引、使用标准 `[[链接]]`，并能随 Vault 同步；设置页可以指定其他 Vault 相对目录。附件不存放在 `.obsidian/plugins/` 中，因为该目录在移动端、同步和插件更新时不适合作为用户数据目录。
+| Component | What it does | Where it runs |
+| --- | --- | --- |
+| [MemoLeaf](https://github.com/TYH-ART/markdown-memos) | Writes Markdown files and displays them in a timeline. | Obsidian on desktop and mobile |
+| [Fast Note Sync](https://github.com/haierkeys/fast-note-sync-service) | Syncs the vault, including notes, notebook metadata, and attachments, through [connected clients](https://github.com/haierkeys/obsidian-fast-note-sync). | Your server and each device |
+| [OBbridge](https://github.com/TYH-ART/wxbridge) | Saves WeChat messages and shared media to a local copy of the vault. | Your server or an always-on computer |
 
-## 开发
+Suppose a colleague sends meeting notes in WeChat. Forward the message to your connected account. OBbridge writes it to the vault on your server. Once your vault syncs, open MemoLeaf on your phone, tag the note, and turn the next step into a task.
 
-需要 Node.js 18 或更高版本。
+**[Set up OBbridge and connect your vault →](https://github.com/TYH-ART/markdown-memos/blob/main/docs/OBbridge.md)**
 
-```bash
-npm install
-npm run dev
-npm run build
-```
+### Photos, videos, and shared links
 
-`npm run dev` 会监听源码变化，`npm run build` 会执行 TypeScript 检查并在项目根目录生成 `main.js`。开发测试时，将项目目录（或 `main.js`、`manifest.json`、`styles.css`）放入：
+With media processing enabled, OBbridge can archive supported public posts and video links. Configure a transcription engine or summary model on the host to add text to the original memo.
 
-```text
-<Vault>/.obsidian/plugins/markdown-memos/
-```
+For supported video links, the cover and duration can arrive first. Tap **↓** to request the video. The card shows the amount received and displays a percentage once the total size is known.
 
-然后在 Obsidian 的社区插件设置中启用。
+To free space, right-click or long-press a received OBbridge video and choose the option to return it to its cover. MemoLeaf checks the remote copy through Fast Note Sync before removing the local original, matching chunks, and playback cache. Tap the cover to download it again.
 
-## 设计参考与许可
+> Local video cleanup requires a compatible, connected Fast Note Sync client. When MemoLeaf detects a Syncthing marker, it adds video-specific rules to the local `.stignore`. Back up important videos and avoid cleanup if another sync tool could propagate deletions.
 
-交互信息层级参考了 [usememos/memos](https://github.com/usememos/memos) 的快速记录体验；本插件未复制或依赖其后端、RPC、数据库或用户系统，也未直接复用其前端源代码。Memos 本身以 MIT License 发布。
+## Storage and privacy
 
-本项目采用 [MIT License](LICENSE)。
+- **Files.** Memos live in `Memos/` by default, imported attachments in `Memos/_attachments/`, and notebook metadata in `Memos/_notebooks.md`. Choose dedicated folders in settings.
+- **Private notebooks.** A password limits access within MemoLeaf. The files remain readable on disk.
+- **Network access.** Optional sync, remote downloads, WeChat capture, and model processing use the services you configure. Check your provider's data policy before sending sensitive content.
+
+## Installation and updates
+
+| Source | Instructions |
+| --- | --- |
+| [Obsidian Community Plugins](https://obsidian.md/plugins?id=markdown-memos) | Install or update MemoLeaf in Obsidian. |
+| [GitHub Releases](https://github.com/TYH-ART/markdown-memos/releases/latest) | Place `main.js`, `manifest.json`, and `styles.css` in `.obsidian/plugins/markdown-memos/` inside your vault. Keep `data.json` when updating, then reload the plugin. |
+
+## Development and license
+
+Run `npm ci` to install dependencies and `npm run dev` to watch for changes. Before submitting a change, run `npm run check`, `npm run lint`, `npm test`, and `npm run build`.
+
+Inspired by [Memos](https://github.com/usememos/memos). Released under the [MIT license](https://github.com/TYH-ART/markdown-memos/blob/main/LICENSE).
+
+[Source code](https://github.com/TYH-ART/markdown-memos) · [Release notes](https://github.com/TYH-ART/markdown-memos/releases) · [Report an issue](https://github.com/TYH-ART/markdown-memos/issues)

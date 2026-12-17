@@ -1,9 +1,9 @@
 {
   "id": "markdown-memos",
-  "name": "Markdown Memos",
-  "version": "1.0.9",
+  "name": "MemoLeaf",
+  "version": "1.0.10",
   "minAppVersion": "1.8.7",
-  "description": "Capture one memo per Markdown file in a fast, local-first timeline.",
+  "description": "Capture notes, tasks, and photos in a searchable timeline, with one Markdown file per memo.",
   "author": "Markdown Memos contributors",
   "isDesktopOnly": false
 }

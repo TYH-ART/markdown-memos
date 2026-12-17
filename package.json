@@ -1,7 +1,7 @@
 {
   "name": "markdown-memos",
-  "version": "1.0.9",
-  "description": "A Memos-style quick capture view backed by one Markdown file per memo.",
+  "version": "1.0.10",
+  "description": "Capture notes, tasks, and photos in a searchable timeline, with one Markdown file per memo.",
   "main": "main.js",
   "scripts": {
     "dev": "node esbuild.config.mjs",

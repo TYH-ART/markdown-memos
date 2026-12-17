@@ -85,7 +85,7 @@ export class OriginalTransfers {
         const response = await requestUrl({ url: original.url, headers: { Range: `bytes=${start}-${end}` }, throw: false });
         const range = response.headers["content-range"] ?? response.headers["Content-Range"];
         if (response.status !== 206 || range !== `bytes ${start}-${end}/${size}` || response.arrayBuffer.byteLength !== end - start + 1) {
-          throw new Error(`原文件分段接收失败（HTTP ${response.status}），请检查 WXbridge 连接并重试`);
+          throw new Error(`原文件分段接收失败（HTTP ${response.status}），请检查 OBbridge 连接并重试`);
         }
         if (requireApiVersion("1.12.3")) await adapter.appendBinary(partial, response.arrayBuffer);
         else legacyBuffer?.set(new Uint8Array(response.arrayBuffer), start);

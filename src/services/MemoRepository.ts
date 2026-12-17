@@ -271,7 +271,7 @@ export class MemoRepository {
         return;
       }
 
-      console.warn(`[Markdown Memos] 无法读取 ${files[index]?.path ?? "未知文件"}，已跳过。`, result.reason);
+      console.warn(`[MemoLeaf] 无法读取 ${files[index]?.path ?? "未知文件"}，已跳过。`, result.reason);
     });
 
     return memos.sort((left, right) => {
@@ -319,7 +319,7 @@ export class MemoRepository {
         : existing.stat?.mtime ?? 0;
       return { notebooks, updatedAt };
     } catch (error) {
-      console.warn("[Markdown Memos] 读取备忘录同步索引失败。", error);
+      console.warn("[MemoLeaf] 读取备忘录同步索引失败。", error);
       return undefined;
     }
   }
@@ -342,7 +342,7 @@ export class MemoRepository {
         updatedAt,
         notebooks: cleaned,
       },
-      "此文件由 Markdown Memos 自动维护，用于跨设备同步备忘录分组。",
+      "此文件由 MemoLeaf 自动维护，用于跨设备同步备忘录分组。",
       false,
     );
     const path = this.getNotebooksFilePath();

@@ -60,7 +60,7 @@ export async function requestBridgeVideo(adapter: DataAdapter, memoFolder: strin
   await adapter.write(folder + "/" + token + ".md", "接收视频\n");
 }
 
-// WXbridge publishes the file and chunks before it writes the path and size into the memo.
+// OBbridge publishes the file and chunks before it writes the path and size into the memo.
 // Count only visible files. A sync tool's temporary file can be preallocated to its final size.
 export async function pendingVideoBytes(adapter: DataAdapter, folder: string, token: string): Promise<number> {
   if (!tokenPattern.test(token) || !await adapter.exists(folder)) return 0;
