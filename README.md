@@ -58,7 +58,7 @@ With media processing enabled, OBbridge can archive supported public posts and v
 
 For supported video links, the cover and duration can arrive first. Tap **↓** to request the video. The card shows the amount received and displays a percentage once the total size is known.
 
-To free space, right-click or long-press a received OBbridge video and choose the option to return it to its cover. MemoLeaf checks the remote copy through Fast Note Sync before removing the local original, matching chunks, and playback cache. Tap the cover to download it again.
+To free space, right-click or long-press a received OBbridge video and choose the option to return it to its cover. MemoLeaf checks the remote copy through Fast Note Sync before removing the local original, matching chunks, and playback cache. If the sync token lacks file read access, the cover still resets and the original stays on the device. Tap the cover to play the retained copy or download a verified offloaded video again.
 
 > Local video cleanup requires a compatible, connected Fast Note Sync client. When MemoLeaf detects a Syncthing marker, it adds video-specific rules to the local `.stignore`. Back up important videos and avoid cleanup if another sync tool could propagate deletions.
 

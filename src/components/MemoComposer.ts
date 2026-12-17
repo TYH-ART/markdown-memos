@@ -363,13 +363,13 @@ export class MemoComposer {
     this.pendingHost.empty();
     this.pendingHost.toggleClass("is-empty", this.pendingAttachments.length === 0);
     for (const attachment of this.pendingAttachments) {
-      const item = this.pendingHost.createDiv({ cls: "obsidian-memos-composer__attachment", attr: { title: attachment.name } });
+      const item = this.pendingHost.createDiv({ cls: "obsidian-memos-composer__attachment", attr: attachment.mime.startsWith("video/") ? {} : { title: attachment.name } });
       const url = attachment.kind === "external"
         ? attachment.previewUrl
         : this.attachmentService?.getResourceUrl({ path: attachment.file.path, name: attachment.name, mime: attachment.mime, size: attachment.size, managed: false });
       const inline = Boolean(url) && isMobileVideo(attachment.name, attachment.mime);
       if (inline && url) {
-        mountMobileVideo(item, url, attachment.name);
+        mountMobileVideo(item, url);
       } else if (attachment.mime.startsWith("image/") && url) {
         item.createEl("img", { attr: { src: url, alt: attachment.name } });
       } else if (attachment.mime.startsWith("video/") && url) {

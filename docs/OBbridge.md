@@ -54,8 +54,8 @@ Scan the sign-in code when prompted. Send “Organize interview notes #interview
 ## 3. Receive an archived video
 
 1. Tap **↓** on a video cover. The request travels through `Memos/_wxbridge_requests/` to the host. OBbridge publishes the original in the attachment directory and updates the memo. Videos over 20 MiB also get 4 MiB verification chunks.
-2. Allow the vault to sync. The cover shows the bytes visible on your device and a percentage once the total is available. MemoLeaf checks and combines the chunks when they arrive.
-3. To free space, right-click or long-press the received video and select the option to return it to its cover. MemoLeaf checks remote file metadata and downloads the original or a sample chunk for verification before removing local copies. Tap the cover to receive the video again through Fast Note Sync.
+2. Allow the vault to sync. The cover counts completed files and in-flight chunks reported by Fast Note Sync 2.4, and shows a percentage once the total is available. Before the first byte arrives, it shows the wait time and offers a retry after one minute. Host-side processing is outside this count. MemoLeaf checks and combines the chunks when they arrive.
+3. To free space, right-click or long-press the received video and select the option to return it to its cover. MemoLeaf checks remote file metadata and downloads the original or a sample chunk for verification before removing local copies. If the token lacks file read access (code 315), MemoLeaf restores the cover and retains the synced files. Only an identical private playback cache can be removed in that case. Tap the cover to reuse the local original or receive an offloaded video through Fast Note Sync.
 
 Keep the host archive and an independent backup. Cleanup depends on a compatible online Fast Note Sync client. If the vault root contains `.stfolder`, MemoLeaf adds exclusions for that video to the local `.stignore`. Other sync clients may propagate deletions or download files again. Avoid cleanup when multiple tools manage the same files.
 

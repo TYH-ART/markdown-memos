@@ -1,4 +1,4 @@
-import { localVideoKey } from "../services/LocalVideoStorage";
+import { localVideoKey, videoDownloads } from "../services/LocalVideoStorage";
 import { bridgeVideos, pendingVideoBytes, requestBridgeVideo, withoutBridgeEmbed, type BridgeVideo } from "../services/WxBridgeVideo";
 import { inferMime } from "../services/AttachmentService";
 import { mobileVideoNote } from "./MobileVideoNote";
@@ -300,11 +300,12 @@ export class MemoCard {
       player?.removeAttribute("src");
       player?.load();
       try {
-        const bytes = await service.localVideos.offload(video, [folder + "/_attachments", service.folder]);
+        const bytes = await service.localVideos.reset(video, [folder + "/_attachments", service.folder]);
         this.app.saveLocalStorage(key, "paused");
-        new Notice("已恢复为待接收，本机释放 " + formatFileSize(bytes));
+        new Notice("已恢复为待接收，" + (typeof bytes === "number" ? "本机释放 " + formatFileSize(bytes) : bytes));
       } catch (error) {
-        new Notice("清理未完成：" + errorMessage(error));
+        this.app.saveLocalStorage(key, "paused");
+        new Notice("已恢复为待接收，清理未完成：" + errorMessage(error));
       } finally { checking.hide(); }
       host.empty();
       await this.renderBridgeVideo(host, list, video);
@@ -328,17 +329,18 @@ export class MemoCard {
     if (video.duration) button.createSpan({ cls: "obsidian-memos-video-duration",
       text: Math.floor(video.duration / 60) + ":" + String(video.duration % 60).padStart(2, "0") });
     let status: HTMLElement | undefined;
+    let total = video.size;
+    let requestedAt = Date.now();
     const showProgress = (value: number, bytes: number): void => {
       icon.addClass("is-receiving");
       icon.style.setProperty("--received", value + "%");
-      const total = video.size;
       const percent = value === 0 && bytes ? "<1%" : value + "%";
-      icon.setText(total && bytes ? percent : "…");
+      icon.setText(total ? percent : bytes ? "↓" : "0 B");
       status ??= button.createSpan({ cls: "obsidian-memos-receive-status" });
-      const label = !bytes ? "等待同步" : total && bytes === total ? "正在校验合并" :
-        "已接收 " + formatFileSize(bytes) + (total ? " / " + formatFileSize(total) : "");
-      status.setText(label);
-      button.setAttr("aria-label", label + (total && bytes ? " " + percent : ""));
+      const elapsed = Math.max(0, Math.floor((Date.now() - requestedAt) / 1000));
+      const waiting = (video.path ? "等待传输 " : "等待桥接端发送 ") + elapsed + " 秒" + (elapsed >= 60 ? "，点击重试" : "");
+      const amount = "已接收 " + formatFileSize(bytes) + (total ? " / " + formatFileSize(total) : "");
+      status.setText(amount + (!bytes ? " · " + waiting : total === bytes ? " · 正在校验" : ""));
     };
     let polling = false;
     let failures = 0;
@@ -346,18 +348,20 @@ export class MemoCard {
       if (!host.contains(button)) return;
       polling = true;
       try {
+        const folders = new Set([folder + "/_attachments", service.folder].filter(Boolean));
+        const active = await videoDownloads(this.app, video, [...folders]);
+        total = video.size ?? active.total;
         if (video.path) {
-          const local = await service.bridgeFiles.localPath(adapter, video, showProgress);
+          const local = await service.bridgeFiles.localPath(adapter, { ...video, size: total }, showProgress, active.bytes);
           if (!host.contains(button)) return;
           if (local) { showPlayer(local); return; }
-          if (!video.size) showProgress(0, (await adapter.stat(video.path))?.size ?? 0);
+          if (!total) showProgress(0, active.bytes.get(video.path) ?? 0);
         } else {
-          const folders = new Set([folder + "/_attachments", service.folder]);
           let bytes = 0;
           for (const directory of folders) {
-            if (directory) bytes = Math.max(bytes, await pendingVideoBytes(adapter, directory, video.token));
+            if (directory) bytes = Math.max(bytes, await pendingVideoBytes(adapter, directory, video.token, active.bytes));
           }
-          const percent = video.size ? Math.min(99, Math.floor(bytes * 100 / video.size)) : 0;
+          const percent = total ? Math.min(99, Math.floor(bytes * 100 / total)) : 0;
           showProgress(percent, bytes);
         }
         failures = 0;
@@ -377,6 +381,7 @@ export class MemoCard {
     };
     button.addEventListener("click", event => {
       event.stopPropagation();
+      requestedAt = Date.now();
       button.disabled = true;
       service.requestPlayback(video.token);
       const receive = async (): Promise<void> => {
@@ -405,8 +410,13 @@ export class MemoCard {
       if (local) showPlayer(local);
       return;
     }
-    if (state !== "paused" && (video.path || state === "requested" ||
-        await adapter.exists(folder + "/_wxbridge_requests/" + video.token + ".md"))) await checkProgress();
+    if (state === "paused") return;
+    if (video.path) await checkProgress();
+    else {
+      const request = await adapter.stat(folder + "/_wxbridge_requests/" + video.token + ".md");
+      if (request?.mtime) requestedAt = request.mtime;
+      if (state === "requested" || request) await checkProgress();
+    }
   }
 
   private async startEditing(tagToInsert?: string, editTitle = false, event?: MouseEvent): Promise<void> {

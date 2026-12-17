@@ -31,13 +31,13 @@ export class MemoAttachmentList {
     const isMedia = isMediaAttachment(attachment.name, attachment.mime);
     const item = container.createDiv({
       cls: `obsidian-memos-attachment${isMedia ? " is-media" : ""}`,
-      attr: { role: "button", tabindex: "0", title: attachment.name },
+      attr: { role: "button", tabindex: "0", ...(attachment.mime.startsWith("video/") ? {} : { title: attachment.name }) },
     });
     const url = this.attachmentService.getResourceUrl(attachment);
     const inline = inlineVideo || isMobileVideo(attachment.name, attachment.mime);
     let player: HTMLVideoElement | undefined;
     if (inline && url) {
-      player = mountMobileVideo(item, url, attachment.name, coverUrl ?? attachment.poster);
+      player = mountMobileVideo(item, url, coverUrl ?? attachment.poster);
     } else if (coverUrl) {
       item.createEl("img", { cls: "obsidian-memos-video-cover", attr: { src: coverUrl, alt: "视频封面" } });
       item.createDiv({ cls: "obsidian-memos-attachment__caption", text: "▶ 播放原视频" });
@@ -76,7 +76,7 @@ export class MemoAttachmentList {
       try {
         const src = await this.attachmentService.mobileVideoUrl(attachment, receive, progress);
         if (!src) return;
-        player ??= mountMobileVideo(item, src, attachment.name);
+        player ??= mountMobileVideo(item, src);
         if (receive) await player.play().catch(() => undefined);
       } catch (error) {
         if (receive) new Notice(`接收失败：${errorMessage(error)}`);
@@ -174,7 +174,7 @@ export interface AttachmentMenuActions {
 export function openAttachmentContextMenu(event: MouseEvent, actions: AttachmentMenuActions): void {
   const menu = new Menu();
   const reset = actions.onResetVideo;
-  if (reset) menu.addItem(entry => entry.setTitle("恢复为待接收（释放本机空间）").setIcon("rotate-ccw").onClick(reset));
+  if (reset) menu.addItem(entry => entry.setTitle("恢复为待接收").setIcon("rotate-ccw").onClick(reset));
   if (actions.isMobile) {
     if (actions.isMedia) {
       menu.addItem((entry) => entry.setTitle("保存到相册").setIcon("image-down").onClick(actions.onSaveToGallery));

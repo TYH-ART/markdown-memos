@@ -100,20 +100,23 @@ async function requestBridgeVideo(adapter, memoFolder, token) {
   await ensureDirectory(adapter, folder);
   await adapter.write(folder + "/" + token + ".md", "\u63A5\u6536\u89C6\u9891\n");
 }
-async function pendingVideoBytes(adapter, folder, token) {
+async function pendingVideoBytes(adapter, folder, token, active = /* @__PURE__ */ new Map()) {
   var _a, _b;
-  if (!tokenPattern.test(token) || !await adapter.exists(folder)) return 0;
+  if (!tokenPattern.test(token)) return 0;
   const prefix = folder + "/original-video-" + token + ".";
-  const entries = await adapter.list(folder);
+  const entries = await adapter.exists(folder) ? await adapter.list(folder) : { files: [], folders: [] };
   const matches = (path) => path.startsWith(prefix) && /^(mp4|mov|webm|m4v|mkv|ogv|3gp|avi)$/i.test(path.slice(prefix.length));
   const full = entries.files.find(matches);
   const parts = entries.folders.find((p) => p.endsWith(".parts") && matches(p.slice(0, -6)));
-  const bytes = full ? (_b = (_a = await adapter.stat(full)) == null ? void 0 : _a.size) != null ? _b : 0 : 0;
-  if (!parts) return bytes;
-  const chunks = (await adapter.list(parts)).files.filter((p) => /[/][a-f0-9]{64}\.bin$/.test(p));
-  const sizes = await Promise.all(chunks.map(async (p) => {
-    var _a2, _b2;
-    return (_b2 = (_a2 = await adapter.stat(p)) == null ? void 0 : _a2.size) != null ? _b2 : 0;
+  let bytes = full ? (_b = (_a = await adapter.stat(full)) == null ? void 0 : _a.size) != null ? _b : 0 : 0;
+  const chunks = new Set(parts ? (await adapter.list(parts)).files.filter((p) => /[/][a-f0-9]{64}\.bin$/.test(p)) : []);
+  for (const [path, count] of active) {
+    if (matches(path)) bytes = Math.max(bytes, count);
+    else if (matches(path.replace(/\.parts\/[a-f0-9]{64}\.bin$/, ""))) chunks.add(path);
+  }
+  const sizes = await Promise.all([...chunks].map(async (p) => {
+    var _a2, _b2, _c;
+    return Math.max((_a2 = active.get(p)) != null ? _a2 : 0, (_c = (_b2 = await adapter.stat(p)) == null ? void 0 : _b2.size) != null ? _c : 0);
   }));
   return Math.max(bytes, sizes.reduce((a, b) => a + b, 0));
 }
@@ -138,26 +141,30 @@ var BridgeVideoFiles = class {
     await adapter.remove(path);
     return stat.size;
   }
-  async localPath(adapter, video, onProgress) {
-    var _a;
+  async localPath(adapter, video, onProgress, active = /* @__PURE__ */ new Map()) {
+    var _a, _b;
     if (!video.path) return;
     const file = await adapter.stat(video.path);
     if ((file == null ? void 0 : file.type) === "file" && file.size && (!video.size || video.size === file.size)) return video.path;
     const size = video.size;
     if (!size) return;
-    const fileBytes = (file == null ? void 0 : file.type) === "file" && file.size < size ? file.size : 0;
+    const fileBytes = Math.max((_a = active.get(video.path)) != null ? _a : 0, (file == null ? void 0 : file.type) === "file" && file.size < size ? file.size : 0);
     const folder = ".wxbridge-originals";
     const cached = cachePath(video);
-    if (((_a = await adapter.stat(cached)) == null ? void 0 : _a.size) === size) return cached;
+    if (((_b = await adapter.stat(cached)) == null ? void 0 : _b.size) === size) return cached;
     const parts = video.parts;
     if (!parts) {
-      onProgress == null ? void 0 : onProgress(Math.floor(100 * fileBytes / size), fileBytes);
+      onProgress == null ? void 0 : onProgress(Math.min(99, Math.floor(100 * fileBytes / size)), fileBytes);
       return;
     }
     const paths = parts.map((hash) => video.path + ".parts/" + hash + ".bin");
     const stats = await Promise.all(paths.map((path) => adapter.stat(path)));
     const partBytes = stats.reduce((n, stat) => n + ((stat == null ? void 0 : stat.type) === "file" ? stat.size : 0), 0);
-    const received = Math.min(size, Math.max(fileBytes, partBytes));
+    const staged = stats.reduce((n, stat, i) => {
+      var _a2, _b2;
+      return n + Math.max((_a2 = stat == null ? void 0 : stat.size) != null ? _a2 : 0, (_b2 = active.get(paths[i])) != null ? _b2 : 0);
+    }, 0);
+    const received = Math.min(size, Math.max(fileBytes, staged));
     onProgress == null ? void 0 : onProgress(Math.min(99, Math.floor(100 * received / size)), received);
     if (partBytes !== size || stats.some((stat) => (stat == null ? void 0 : stat.type) !== "file" || !stat.size)) return;
     let assembly = this.active.get(video.path);
@@ -831,11 +838,40 @@ ${body}${body.endsWith("\n") ? "" : "\n"}`;
 
 // src/services/LocalVideoStorage.ts
 var import_obsidian6 = require("obsidian");
+async function videoDownloads(app, video, folders) {
+  var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j;
+  const sessions = (_c = (_b = (_a = app.plugins) == null ? void 0 : _a.plugins) == null ? void 0 : _b["fast-note-sync"]) == null ? void 0 : _c.fileDownloadSessions;
+  const bytes = /* @__PURE__ */ new Map();
+  let total;
+  for (const session of (_e = (_d = sessions == null ? void 0 : sessions.values) == null ? void 0 : _d.call(sessions)) != null ? _e : []) {
+    const path = session.path;
+    if (!path) continue;
+    const original = path.replace(/\.parts\/[a-f0-9]{64}\.bin$/, "");
+    if (video.path ? original !== video.path : !folders.some((folder) => {
+      const prefix = folder + "/original-video-" + video.token + ".";
+      return original.startsWith(prefix) && /^(mp4|mov|webm|m4v|mkv|ogv|3gp|avi)$/i.test(original.slice(prefix.length));
+    })) continue;
+    if (original === path && session.size && session.size > 0) total = session.size;
+    let received = 0;
+    if (session.tempDir) {
+      for (const index of (_f = session.downloadedChunks) != null ? _f : []) {
+        const stat = await app.vault.adapter.stat(session.tempDir + "/" + index + ".bin").catch(() => null);
+        received += (_g = stat == null ? void 0 : stat.size) != null ? _g : 0;
+      }
+    } else {
+      for (const chunk of (_i = (_h = session.chunks) == null ? void 0 : _h.values()) != null ? _i : []) received += chunk.byteLength;
+    }
+    bytes.set(path, Math.max(received, (_j = bytes.get(path)) != null ? _j : 0));
+  }
+  return { bytes, total };
+}
 function fnsHashContent(content) {
   let hash = 0;
   for (let i = 0; i < content.length; i++) hash = (hash << 5) - hash + content.charCodeAt(i) | 0;
   return String(hash);
 }
+var ScopeError = class extends Error {
+};
 function connection(app) {
   var _a, _b;
   const client = (_b = (_a = app.plugins) == null ? void 0 : _a.plugins) == null ? void 0 : _b["fast-note-sync"];
@@ -846,12 +882,20 @@ function connection(app) {
   const headers = { Authorization: "Bearer " + settings.apiToken, "x-client": "obsidian" };
   const token = settings.apiToken;
   const read = async (path, info) => {
+    var _a2, _b2;
     const params = new URLSearchParams({ vault, path, pathHash: fnsHashContent(path), isRecycle: "false", client: "obsidian" });
     if (!info) params.set("token", token);
     try {
       const response = await (0, import_obsidian6.requestUrl)({ url: base + "/api/file" + (info ? "/info?" : "?") + params.toString(), headers, throw: false });
-      if (response.status === 200) return response;
-    } catch (e) {
+      if (response.status === 200) {
+        if (info || ((_b2 = (_a2 = response.headers) == null ? void 0 : _a2["content-type"]) == null ? void 0 : _b2.includes("application/json"))) {
+          const result = response.json;
+          if (Number(result == null ? void 0 : result.code) === 315) throw new ScopeError("\u540C\u6B65\u4EE4\u724C\u65E0\u6743\u8BFB\u53D6\u4E91\u7AEF\u6587\u4EF6");
+        }
+        return response;
+      }
+    } catch (error) {
+      if (error instanceof ScopeError) throw error;
     }
     throw new Error("\u65E0\u6CD5\u8BFB\u53D6\u4E91\u7AEF\u89C6\u9891\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u548C\u540C\u6B65\u72B6\u6001");
   };
@@ -890,6 +934,21 @@ var LocalVideoStorage = class {
     this.app = app;
     this.files = files;
     this.busy = false;
+  }
+  async reset(video, folders) {
+    var _a;
+    try {
+      return await this.offload(video, folders);
+    } catch (error) {
+      if (!(error instanceof ScopeError)) throw error;
+      const adapter = this.app.vault.adapter;
+      const cache = cachePath(video);
+      const original = await adapter.stat(video.path);
+      if ((original == null ? void 0 : original.type) === "file" && original.size === video.size && ((_a = await adapter.stat(cache)) == null ? void 0 : _a.size) === video.size && await videoDigest(await adapter.readBinary(video.path)) === await videoDigest(await adapter.readBinary(cache))) {
+        await this.files.clearCache(adapter, video);
+      }
+      return "\u4E91\u7AEF\u8BFB\u53D6\u6743\u9650\u4E0D\u8DB3\uFF0C\u5DF2\u4FDD\u7559\u672C\u673A\u539F\u7247";
+    }
   }
   async offload(video, folders) {
     if (this.busy) throw new Error("\u6B63\u5728\u6E05\u7406\u5176\u4ED6\u89C6\u9891\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
@@ -2902,13 +2961,14 @@ function isMobileVideo(name, mime) {
   const type = mime.toLowerCase();
   return (type && type !== "application/octet-stream" ? type : inferMime(name)).startsWith("video/");
 }
-function mountMobileVideo(item, src, name, poster) {
+function mountMobileVideo(item, src, poster) {
   item.empty();
+  item.removeAttribute("title");
   item.removeAttribute("role");
   item.removeAttribute("tabindex");
   item.addClass("obsidian-memos-mobile-video");
   const player = item.createEl("video", {
-    attr: { src, controls: "", playsinline: "", preload: poster ? "metadata" : "auto", ...poster ? { poster } : {}, "aria-label": name }
+    attr: { src, controls: "", playsinline: "", preload: poster ? "metadata" : "auto", ...poster ? { poster } : {} }
   });
   if (import_obsidian14.Platform.isMobileApp) {
     const toggle = item.createEl("button", { cls: "obsidian-memos-play-toggle", attr: { type: "button", "aria-label": "\u64AD\u653E" } });
@@ -2955,13 +3015,13 @@ var MemoAttachmentList = class {
     const isMedia = isMediaAttachment(attachment.name, attachment.mime);
     const item = container.createDiv({
       cls: `obsidian-memos-attachment${isMedia ? " is-media" : ""}`,
-      attr: { role: "button", tabindex: "0", title: attachment.name }
+      attr: { role: "button", tabindex: "0", ...attachment.mime.startsWith("video/") ? {} : { title: attachment.name } }
     });
     const url = this.attachmentService.getResourceUrl(attachment);
     const inline = inlineVideo || isMobileVideo(attachment.name, attachment.mime);
     let player;
     if (inline && url) {
-      player = mountMobileVideo(item, url, attachment.name, coverUrl != null ? coverUrl : attachment.poster);
+      player = mountMobileVideo(item, url, coverUrl != null ? coverUrl : attachment.poster);
     } else if (coverUrl) {
       item.createEl("img", { cls: "obsidian-memos-video-cover", attr: { src: coverUrl, alt: "\u89C6\u9891\u5C01\u9762" } });
       item.createDiv({ cls: "obsidian-memos-attachment__caption", text: "\u25B6 \u64AD\u653E\u539F\u89C6\u9891" });
@@ -3000,7 +3060,7 @@ var MemoAttachmentList = class {
       try {
         const src = await this.attachmentService.mobileVideoUrl(attachment, receive, progress);
         if (!src) return;
-        player != null ? player : player = mountMobileVideo(item, src, attachment.name);
+        player != null ? player : player = mountMobileVideo(item, src);
         if (receive) await player.play().catch(() => void 0);
       } catch (error) {
         if (receive) new import_obsidian15.Notice(`\u63A5\u6536\u5931\u8D25\uFF1A${errorMessage(error)}`);
@@ -3100,7 +3160,7 @@ var MemoAttachmentList = class {
 function openAttachmentContextMenu(event, actions) {
   const menu = new import_obsidian15.Menu();
   const reset = actions.onResetVideo;
-  if (reset) menu.addItem((entry) => entry.setTitle("\u6062\u590D\u4E3A\u5F85\u63A5\u6536\uFF08\u91CA\u653E\u672C\u673A\u7A7A\u95F4\uFF09").setIcon("rotate-ccw").onClick(reset));
+  if (reset) menu.addItem((entry) => entry.setTitle("\u6062\u590D\u4E3A\u5F85\u63A5\u6536").setIcon("rotate-ccw").onClick(reset));
   if (actions.isMobile) {
     if (actions.isMedia) {
       menu.addItem((entry) => entry.setTitle("\u4FDD\u5B58\u5230\u76F8\u518C").setIcon("image-down").onClick(actions.onSaveToGallery));
@@ -3786,11 +3846,12 @@ var MemoCard = class {
       player == null ? void 0 : player.removeAttribute("src");
       player == null ? void 0 : player.load();
       try {
-        const bytes = await service.localVideos.offload(video, [folder + "/_attachments", service.folder]);
+        const bytes = await service.localVideos.reset(video, [folder + "/_attachments", service.folder]);
         this.app.saveLocalStorage(key, "paused");
-        new import_obsidian19.Notice("\u5DF2\u6062\u590D\u4E3A\u5F85\u63A5\u6536\uFF0C\u672C\u673A\u91CA\u653E " + formatFileSize(bytes));
+        new import_obsidian19.Notice("\u5DF2\u6062\u590D\u4E3A\u5F85\u63A5\u6536\uFF0C" + (typeof bytes === "number" ? "\u672C\u673A\u91CA\u653E " + formatFileSize(bytes) : bytes));
       } catch (error) {
-        new import_obsidian19.Notice("\u6E05\u7406\u672A\u5B8C\u6210\uFF1A" + errorMessage(error));
+        this.app.saveLocalStorage(key, "paused");
+        new import_obsidian19.Notice("\u5DF2\u6062\u590D\u4E3A\u5F85\u63A5\u6536\uFF0C\u6E05\u7406\u672A\u5B8C\u6210\uFF1A" + errorMessage(error));
       } finally {
         checking.hide();
       }
@@ -3819,16 +3880,18 @@ var MemoCard = class {
       text: Math.floor(video.duration / 60) + ":" + String(video.duration % 60).padStart(2, "0")
     });
     let status;
+    let total = video.size;
+    let requestedAt = Date.now();
     const showProgress = (value, bytes) => {
       icon.addClass("is-receiving");
       icon.style.setProperty("--received", value + "%");
-      const total = video.size;
       const percent = value === 0 && bytes ? "<1%" : value + "%";
-      icon.setText(total && bytes ? percent : "\u2026");
+      icon.setText(total ? percent : bytes ? "\u2193" : "0 B");
       status != null ? status : status = button.createSpan({ cls: "obsidian-memos-receive-status" });
-      const label = !bytes ? "\u7B49\u5F85\u540C\u6B65" : total && bytes === total ? "\u6B63\u5728\u6821\u9A8C\u5408\u5E76" : "\u5DF2\u63A5\u6536 " + formatFileSize(bytes) + (total ? " / " + formatFileSize(total) : "");
-      status.setText(label);
-      button.setAttr("aria-label", label + (total && bytes ? " " + percent : ""));
+      const elapsed = Math.max(0, Math.floor((Date.now() - requestedAt) / 1e3));
+      const waiting = (video.path ? "\u7B49\u5F85\u4F20\u8F93 " : "\u7B49\u5F85\u6865\u63A5\u7AEF\u53D1\u9001 ") + elapsed + " \u79D2" + (elapsed >= 60 ? "\uFF0C\u70B9\u51FB\u91CD\u8BD5" : "");
+      const amount = "\u5DF2\u63A5\u6536 " + formatFileSize(bytes) + (total ? " / " + formatFileSize(total) : "");
+      status.setText(amount + (!bytes ? " \xB7 " + waiting : total === bytes ? " \xB7 \u6B63\u5728\u6821\u9A8C" : ""));
     };
     let polling = false;
     let failures = 0;
@@ -3837,21 +3900,23 @@ var MemoCard = class {
       if (!host.contains(button)) return;
       polling = true;
       try {
+        const folders = new Set([folder + "/_attachments", service.folder].filter(Boolean));
+        const active = await videoDownloads(this.app, video, [...folders]);
+        total = (_a2 = video.size) != null ? _a2 : active.total;
         if (video.path) {
-          const local = await service.bridgeFiles.localPath(adapter, video, showProgress);
+          const local = await service.bridgeFiles.localPath(adapter, { ...video, size: total }, showProgress, active.bytes);
           if (!host.contains(button)) return;
           if (local) {
             showPlayer(local);
             return;
           }
-          if (!video.size) showProgress(0, (_b2 = (_a2 = await adapter.stat(video.path)) == null ? void 0 : _a2.size) != null ? _b2 : 0);
+          if (!total) showProgress(0, (_b2 = active.bytes.get(video.path)) != null ? _b2 : 0);
         } else {
-          const folders = /* @__PURE__ */ new Set([folder + "/_attachments", service.folder]);
           let bytes = 0;
           for (const directory of folders) {
-            if (directory) bytes = Math.max(bytes, await pendingVideoBytes(adapter, directory, video.token));
+            if (directory) bytes = Math.max(bytes, await pendingVideoBytes(adapter, directory, video.token, active.bytes));
           }
-          const percent = video.size ? Math.min(99, Math.floor(bytes * 100 / video.size)) : 0;
+          const percent = total ? Math.min(99, Math.floor(bytes * 100 / total)) : 0;
           showProgress(percent, bytes);
         }
         failures = 0;
@@ -3870,6 +3935,7 @@ var MemoCard = class {
     };
     button.addEventListener("click", (event) => {
       event.stopPropagation();
+      requestedAt = Date.now();
       button.disabled = true;
       service.requestPlayback(video.token);
       const receive = async () => {
@@ -3900,7 +3966,13 @@ var MemoCard = class {
       if (local) showPlayer(local);
       return;
     }
-    if (state !== "paused" && (video.path || state === "requested" || await adapter.exists(folder + "/_wxbridge_requests/" + video.token + ".md"))) await checkProgress();
+    if (state === "paused") return;
+    if (video.path) await checkProgress();
+    else {
+      const request = await adapter.stat(folder + "/_wxbridge_requests/" + video.token + ".md");
+      if (request == null ? void 0 : request.mtime) requestedAt = request.mtime;
+      if (state === "requested" || request) await checkProgress();
+    }
   }
   async startEditing(tagToInsert, editTitle = false, event) {
     var _a, _b, _c, _d, _e;
@@ -4547,11 +4619,11 @@ var MemoComposer = class {
     this.pendingHost.empty();
     this.pendingHost.toggleClass("is-empty", this.pendingAttachments.length === 0);
     for (const attachment of this.pendingAttachments) {
-      const item = this.pendingHost.createDiv({ cls: "obsidian-memos-composer__attachment", attr: { title: attachment.name } });
+      const item = this.pendingHost.createDiv({ cls: "obsidian-memos-composer__attachment", attr: attachment.mime.startsWith("video/") ? {} : { title: attachment.name } });
       const url = attachment.kind === "external" ? attachment.previewUrl : (_a = this.attachmentService) == null ? void 0 : _a.getResourceUrl({ path: attachment.file.path, name: attachment.name, mime: attachment.mime, size: attachment.size, managed: false });
       const inline = Boolean(url) && isMobileVideo(attachment.name, attachment.mime);
       if (inline && url) {
-        mountMobileVideo(item, url, attachment.name);
+        mountMobileVideo(item, url);
       } else if (attachment.mime.startsWith("image/") && url) {
         item.createEl("img", { attr: { src: url, alt: attachment.name } });
       } else if (attachment.mime.startsWith("video/") && url) {

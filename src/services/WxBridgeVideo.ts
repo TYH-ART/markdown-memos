@@ -62,17 +62,20 @@ export async function requestBridgeVideo(adapter: DataAdapter, memoFolder: strin
 
 // OBbridge publishes the file and chunks before it writes the path and size into the memo.
 // Count only visible files. A sync tool's temporary file can be preallocated to its final size.
-export async function pendingVideoBytes(adapter: DataAdapter, folder: string, token: string): Promise<number> {
-  if (!tokenPattern.test(token) || !await adapter.exists(folder)) return 0;
+export async function pendingVideoBytes(adapter: DataAdapter, folder: string, token: string, active = new Map<string, number>()): Promise<number> {
+  if (!tokenPattern.test(token)) return 0;
   const prefix = folder + "/original-video-" + token + ".";
-  const entries = await adapter.list(folder);
+  const entries = await adapter.exists(folder) ? await adapter.list(folder) : { files: [], folders: [] };
   const matches = (path: string) => path.startsWith(prefix) && /^(mp4|mov|webm|m4v|mkv|ogv|3gp|avi)$/i.test(path.slice(prefix.length));
   const full = entries.files.find(matches);
   const parts = entries.folders.find(p => p.endsWith(".parts") && matches(p.slice(0, -6)));
-  const bytes = full ? (await adapter.stat(full))?.size ?? 0 : 0;
-  if (!parts) return bytes;
-  const chunks = (await adapter.list(parts)).files.filter(p => /[/][a-f0-9]{64}\.bin$/.test(p));
-  const sizes = await Promise.all(chunks.map(async p => (await adapter.stat(p))?.size ?? 0));
+  let bytes = full ? (await adapter.stat(full))?.size ?? 0 : 0;
+  const chunks = new Set(parts ? (await adapter.list(parts)).files.filter(p => /[/][a-f0-9]{64}\.bin$/.test(p)) : []);
+  for (const [path, count] of active) {
+    if (matches(path)) bytes = Math.max(bytes, count);
+    else if (matches(path.replace(/\.parts\/[a-f0-9]{64}\.bin$/, ""))) chunks.add(path);
+  }
+  const sizes = await Promise.all([...chunks].map(async p => Math.max(active.get(p) ?? 0, (await adapter.stat(p))?.size ?? 0)));
   return Math.max(bytes, sizes.reduce((a, b) => a + b, 0));
 }
 
@@ -99,26 +102,27 @@ export class BridgeVideoFiles {
 
   private readonly active = new Map<string, Promise<string>>();
 
-  public async localPath(adapter: DataAdapter, video: BridgeVideo, onProgress?: (percent: number, bytes: number) => void): Promise<string | undefined> {
+  public async localPath(adapter: DataAdapter, video: BridgeVideo, onProgress?: (percent: number, bytes: number) => void, active = new Map<string, number>()): Promise<string | undefined> {
     if (!video.path) return;
     const file = await adapter.stat(video.path);
     if (file?.type === "file" && file.size && (!video.size || video.size === file.size)) return video.path;
     const size = video.size;
     if (!size) return;
-    const fileBytes = file?.type === "file" && file.size < size ? file.size : 0;
+    const fileBytes = Math.max(active.get(video.path) ?? 0, file?.type === "file" && file.size < size ? file.size : 0);
     const folder = ".wxbridge-originals";
     const cached = cachePath(video);
     if ((await adapter.stat(cached))?.size === size) return cached;
     const parts = video.parts;
     if (!parts) {
-      onProgress?.(Math.floor(100 * fileBytes / size), fileBytes);
+      onProgress?.(Math.min(99, Math.floor(100 * fileBytes / size)), fileBytes);
       return;
     }
     const paths = parts.map(hash => video.path + ".parts/" + hash + ".bin");
     const stats = await Promise.all(paths.map(path => adapter.stat(path)));
     const partBytes = stats.reduce((n, stat) => n + (stat?.type === "file" ? stat.size : 0), 0);
     // The single file and the parts are alternative copies of the same video.
-    const received = Math.min(size, Math.max(fileBytes, partBytes));
+    const staged = stats.reduce((n, stat, i) => n + Math.max(stat?.size ?? 0, active.get(paths[i]) ?? 0), 0);
+    const received = Math.min(size, Math.max(fileBytes, staged));
     onProgress?.(Math.min(99, Math.floor(100 * received / size)), received);
     if (partBytes !== size || stats.some(stat => stat?.type !== "file" || !stat.size)) return;
     let assembly = this.active.get(video.path);

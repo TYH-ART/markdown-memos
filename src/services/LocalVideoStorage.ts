@@ -1,7 +1,16 @@
 import { requestUrl, type App, type DataAdapter } from "obsidian";
 import { cachePath, videoDigest, type BridgeVideo, type BridgeVideoFiles } from "./WxBridgeVideo";
 
+interface DownloadSession {
+  path: string;
+  size?: number;
+  tempDir?: string;
+  downloadedChunks?: Set<number>;
+  chunks?: Map<number, ArrayBuffer>;
+}
+
 interface SyncClient {
+  fileDownloadSessions?: Map<string, DownloadSession>;
   settings?: { api?: string; apiToken?: string; vault?: string; syncEnabled?: boolean; syncUpdateDelay?: number };
   addIgnoredFile(path: string): void;
   removeIgnoredFile(path: string): void;
@@ -14,11 +23,41 @@ type SyncApp = App & {
   internalPlugins?: { plugins?: { sync?: { instance?: { vaultID?: string; remoteVaultId?: string } } } };
 };
 
+// Fast Note Sync 2.4 stages desktop chunks on disk and small mobile downloads in memory.
+export async function videoDownloads(app: SyncApp, video: BridgeVideo, folders: string[]) {
+  const sessions = app.plugins?.plugins?.["fast-note-sync"]?.fileDownloadSessions;
+  const bytes = new Map<string, number>();
+  let total: number | undefined;
+  for (const session of sessions?.values?.() ?? []) {
+    const path = session.path;
+    if (!path) continue;
+    const original = path.replace(/\.parts\/[a-f0-9]{64}\.bin$/, "");
+    if (video.path ? original !== video.path : !folders.some(folder => {
+      const prefix = folder + "/original-video-" + video.token + ".";
+      return original.startsWith(prefix) && /^(mp4|mov|webm|m4v|mkv|ogv|3gp|avi)$/i.test(original.slice(prefix.length));
+    })) continue;
+    if (original === path && session.size && session.size > 0) total = session.size;
+    let received = 0;
+    if (session.tempDir) {
+      for (const index of session.downloadedChunks ?? []) {
+        const stat = await app.vault.adapter.stat(session.tempDir + "/" + index + ".bin").catch(() => null);
+        received += stat?.size ?? 0;
+      }
+    } else {
+      for (const chunk of session.chunks?.values() ?? []) received += chunk.byteLength;
+    }
+    bytes.set(path, Math.max(received, bytes.get(path) ?? 0));
+  }
+  return { bytes, total };
+}
+
 export function fnsHashContent(content: string): string {
   let hash = 0;
   for (let i = 0; i < content.length; i++) hash = ((hash << 5) - hash + content.charCodeAt(i)) | 0;
   return String(hash);
 }
+
+class ScopeError extends Error {}
 
 function connection(app: SyncApp) {
   const client = app.plugins?.plugins?.["fast-note-sync"];
@@ -33,8 +72,14 @@ function connection(app: SyncApp) {
     if (!info) params.set("token", token);
     try {
       const response = await requestUrl({ url: base + "/api/file" + (info ? "/info?" : "?") + params.toString(), headers, throw: false });
-      if (response.status === 200) return response;
-    } catch { /* Never surface request headers or credentials. */ }
+      if (response.status === 200) {
+        if (info || response.headers?.["content-type"]?.includes("application/json")) {
+          const result = response.json as { code?: number };
+          if (Number(result?.code) === 315) throw new ScopeError("同步令牌无权读取云端文件");
+        }
+        return response;
+      }
+    } catch (error) { if (error instanceof ScopeError) throw error; }
     throw new Error("无法读取云端视频，请检查网络和同步状态");
   };
   return { client, read, base, vault };
@@ -78,6 +123,25 @@ export function localVideoKey(video: BridgeVideo): string {
 export class LocalVideoStorage {
   constructor(private readonly app: SyncApp, private readonly files: BridgeVideoFiles) {}
   private busy = false;
+
+  public async reset(video: BridgeVideo, folders: string[]): Promise<number | string> {
+    try {
+      return await this.offload(video, folders);
+    } catch (error) {
+      if (!(error instanceof ScopeError)) throw error;
+      const adapter = this.app.vault.adapter;
+      const cache = cachePath(video);
+      const original = await adapter.stat(video.path);
+      // A denied API request says nothing about whether a remote copy exists.
+      // Discard only an identical private duplicate, never a synced file.
+      if (original?.type === "file" && original.size === video.size &&
+          (await adapter.stat(cache))?.size === video.size &&
+          await videoDigest(await adapter.readBinary(video.path)) === await videoDigest(await adapter.readBinary(cache))) {
+        await this.files.clearCache(adapter, video);
+      }
+      return "云端读取权限不足，已保留本机原片";
+    }
+  }
 
   public async offload(video: BridgeVideo, folders: string[]): Promise<number> {
     if (this.busy) throw new Error("正在清理其他视频，请稍后重试");

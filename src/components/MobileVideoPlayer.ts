@@ -8,13 +8,14 @@ export function isMobileVideo(name: string, mime: string): boolean {
   return (type && type !== "application/octet-stream" ? type : inferMime(name)).startsWith("video/");
 }
 
-export function mountMobileVideo(item: HTMLElement, src: string, name: string, poster?: string): HTMLVideoElement {
+export function mountMobileVideo(item: HTMLElement, src: string, poster?: string): HTMLVideoElement {
   item.empty();
+  item.removeAttribute("title");
   item.removeAttribute("role");
   item.removeAttribute("tabindex");
   item.addClass("obsidian-memos-mobile-video");
   const player = item.createEl("video", {
-    attr: { src, controls: "", playsinline: "", preload: poster ? "metadata" : "auto", ...(poster ? { poster } : {}), "aria-label": name },
+    attr: { src, controls: "", playsinline: "", preload: poster ? "metadata" : "auto", ...(poster ? { poster } : {}) },
   });
   if (Platform.isMobileApp) {
     const toggle = item.createEl("button", { cls: "obsidian-memos-play-toggle", attr: { type: "button", "aria-label": "播放" } });
