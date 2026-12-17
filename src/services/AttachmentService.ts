@@ -85,6 +85,10 @@ export class AttachmentService {
     }
   }
 
+  public async clearOriginalVideo(attachment: MemoAttachment): Promise<void> {
+    await this.originals.clearVideo(this.app.vault.adapter, attachment);
+  }
+
   public async mobileVideoUrl(attachment: MemoAttachment, receive: boolean, progress?: (p: number) => void): Promise<string | undefined> {
     const adapter = this.app.vault.adapter;
     if (receive) await this.originals.receive(adapter, attachment, progress);

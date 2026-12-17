@@ -60,10 +60,41 @@ export async function requestBridgeVideo(adapter: DataAdapter, memoFolder: strin
   await adapter.write(folder + "/" + token + ".md", "接收视频\n");
 }
 
+// WXbridge publishes the file and chunks before it writes the path and size into the memo.
+// Count only visible files. A sync tool's temporary file can be preallocated to its final size.
+export async function pendingVideoBytes(adapter: DataAdapter, folder: string, token: string): Promise<number> {
+  if (!tokenPattern.test(token) || !await adapter.exists(folder)) return 0;
+  const prefix = folder + "/original-video-" + token + ".";
+  const entries = await adapter.list(folder);
+  const matches = (path: string) => path.startsWith(prefix) && /^(mp4|mov|webm|m4v|mkv|ogv|3gp|avi)$/i.test(path.slice(prefix.length));
+  const full = entries.files.find(matches);
+  const parts = entries.folders.find(p => p.endsWith(".parts") && matches(p.slice(0, -6)));
+  const bytes = full ? (await adapter.stat(full))?.size ?? 0 : 0;
+  if (!parts) return bytes;
+  const chunks = (await adapter.list(parts)).files.filter(p => /[/][a-f0-9]{64}\.bin$/.test(p));
+  const sizes = await Promise.all(chunks.map(async p => (await adapter.stat(p))?.size ?? 0));
+  return Math.max(bytes, sizes.reduce((a, b) => a + b, 0));
+}
+
+function cachePath(video: BridgeVideo): string {
+  const ext = /\.(mp4|mov|webm|m4v|mkv|ogv|3gp|avi)$/i.exec(video.path);
+  if (!ext || !tokenPattern.test(video.token)) throw new Error("无效的视频缓存路径");
+  return ".wxbridge-originals/" + video.token + ext[0];
+}
+
 export class BridgeVideoFiles {
+  public async clearCache(adapter: DataAdapter, video: BridgeVideo): Promise<number> {
+    if (this.active.has(video.path)) throw new Error("视频正在合并，请稍后重试");
+    const path = cachePath(video);
+    const stat = await adapter.stat(path);
+    if (stat?.type !== "file") return 0;
+    await adapter.remove(path);
+    return stat.size;
+  }
+
   private readonly active = new Map<string, Promise<string>>();
 
-  public async localPath(adapter: DataAdapter, video: BridgeVideo, onProgress?: (percent: number) => void): Promise<string | undefined> {
+  public async localPath(adapter: DataAdapter, video: BridgeVideo, onProgress?: (percent: number, bytes: number) => void): Promise<string | undefined> {
     if (!video.path) return;
     const file = await adapter.stat(video.path);
     if (file?.type === "file" && file.size && (!video.size || video.size === file.size)) return video.path;
@@ -72,17 +103,18 @@ export class BridgeVideoFiles {
     const fileBytes = file?.type === "file" && file.size < size ? file.size : 0;
     const parts = video.parts;
     if (!parts) {
-      onProgress?.(Math.floor(100 * fileBytes / size));
+      onProgress?.(Math.floor(100 * fileBytes / size), fileBytes);
       return;
     }
     const folder = ".wxbridge-originals";
-    const cached = folder + "/" + video.token + "." + video.path.split(".").pop();
+    const cached = cachePath(video);
     if ((await adapter.stat(cached))?.size === size) return cached;
     const paths = parts.map(hash => video.path + ".parts/" + hash + ".bin");
     const stats = await Promise.all(paths.map(path => adapter.stat(path)));
     const partBytes = stats.reduce((n, stat) => n + (stat?.type === "file" ? stat.size : 0), 0);
     // The single file and the parts are alternative copies of the same video.
-    onProgress?.(Math.min(99, Math.floor(100 * Math.max(fileBytes, partBytes) / size)));
+    const received = Math.min(size, Math.max(fileBytes, partBytes));
+    onProgress?.(Math.min(99, Math.floor(100 * received / size)), received);
     if (partBytes !== size || stats.some(stat => stat?.type !== "file" || !stat.size)) return;
     let assembly = this.active.get(video.path);
     if (!assembly) {

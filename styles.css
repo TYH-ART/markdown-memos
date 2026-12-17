@@ -3121,6 +3121,21 @@ body .memos-floating-overlay .memos-floating-menu button.clickable-icon.memos-fl
   background: #0007;
   font-size: 23px;
 }
+.obsidian-memos-receive-status {
+  position: absolute;
+  top: 4px;
+  left: 6px;
+  max-width: calc(100% - 12px);
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: #000b;
+  color: white;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+  line-height: 1.3;
+}
+
 .obsidian-memos-video-duration {
   position: absolute;
   right: 6px;

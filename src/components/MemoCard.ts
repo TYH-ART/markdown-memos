@@ -1,4 +1,4 @@
-import { bridgeVideos, requestBridgeVideo, withoutBridgeEmbed, type BridgeVideo } from "../services/WxBridgeVideo";
+import { bridgeVideos, pendingVideoBytes, requestBridgeVideo, withoutBridgeEmbed, type BridgeVideo } from "../services/WxBridgeVideo";
 import { inferMime } from "../services/AttachmentService";
 import { mobileVideoNote } from "./MobileVideoNote";
 import { App, Component, Platform, MarkdownRenderChild, MarkdownRenderer, Notice, setIcon } from "obsidian";
@@ -7,7 +7,7 @@ import type { MemoRepository } from "../services/MemoRepository";
 import type { MemoAttachment, MemoRecord } from "../types";
 import { errorMessage, joinMemoContent, splitMemoContent } from "../utils";
 import { bindMobileSelection } from "./MobileSelection";
-import { MemoAttachmentList } from "./MemoAttachmentList";
+import { formatFileSize, MemoAttachmentList } from "./MemoAttachmentList";
 import { openReadingCopyMenu, openTextEditingMenu } from "./TextEditingMenu";
 import { bindTitleToBody } from "./TitleBodyInput";
 import { bindMobileDoubleTap } from "./MobileDoubleTap";
@@ -288,12 +288,30 @@ export class MemoCard {
   private async renderBridgeVideo(host: HTMLElement, list: MemoAttachmentList, video: BridgeVideo): Promise<void> {
     const service = this.options.attachmentService;
     const adapter = this.app.vault.adapter;
+    const key = "markdown-memos-video-" + video.token;
+    const state: unknown = this.app.loadLocalStorage?.(key);
+    const reset = async (): Promise<void> => {
+      const player = host.querySelector("video");
+      player?.pause();
+      player?.removeAttribute("src");
+      player?.load();
+      try {
+        const bytes = await service.bridgeFiles.clearCache(adapter, video);
+        this.app.saveLocalStorage(key, "paused");
+        new Notice(bytes ? "已清除本机缓存 " + formatFileSize(bytes) : "已恢复为待接收，视频在同步目录中，未删除同步文件");
+      } catch (error) {
+        new Notice("清除缓存失败：" + errorMessage(error));
+      }
+      host.empty();
+      await this.renderBridgeVideo(host, list, video);
+    };
     const showPlayer = (local: string): void => {
+      if (this.app.loadLocalStorage?.(key) === "requested") this.app.saveLocalStorage(key, null);
       host.empty();
       const stored = this.memo.attachments.find(a => a.path === video.path);
       const name = video.path.split("/").pop() ?? "视频";
       const attachment = stored ?? { path: video.path, name, mime: inferMime(name), managed: true, size: video.size };
-      list.renderAttachment(host, { ...attachment, localPath: local }, video.poster, true);
+      list.renderAttachment(host, { ...attachment, localPath: local }, video.poster, true, { onResetVideo: () => void reset() });
       if (host.isConnected && service.consumePlaybackRequest(video.token)) void host.querySelector("video")?.play().catch(() => undefined);
     };
     const button = host.createEl("button", { cls: "obsidian-memos-receive-video", attr: { type: "button", "aria-label": "接收视频" } });
@@ -306,37 +324,70 @@ export class MemoCard {
     if (video.duration) button.createSpan({ cls: "obsidian-memos-video-duration",
       text: Math.floor(video.duration / 60) + ":" + String(video.duration % 60).padStart(2, "0") });
     const folder = this.memo.file.parent?.path ?? this.repository.folder;
-    const showProgress = (value: number): void => {
+    let status: HTMLElement | undefined;
+    const showProgress = (value: number, bytes: number): void => {
       icon.addClass("is-receiving");
       icon.style.setProperty("--received", value + "%");
-      icon.setText(value + "%");
-      button.setAttr("aria-label", "接收视频 " + value + "%");
+      const total = video.size;
+      const percent = value === 0 && bytes ? "<1%" : value + "%";
+      icon.setText(total && bytes ? percent : "…");
+      status ??= button.createSpan({ cls: "obsidian-memos-receive-status" });
+      const label = !bytes ? "等待同步" : total && bytes === total ? "正在校验合并" :
+        "已接收 " + formatFileSize(bytes) + (total ? " / " + formatFileSize(total) : "");
+      status.setText(label);
+      button.setAttr("aria-label", label + (total && bytes ? " " + percent : ""));
     };
-    if (video.path) showProgress(0);
-    else if (await adapter.exists(folder + "/_wxbridge_requests/" + video.token + ".md")) showProgress(0);
-
-    // Some sync adapters expose partial bytes before emitting a vault change.
+    let polling = false;
+    let failures = 0;
     const checkProgress = async (): Promise<void> => {
       if (!host.contains(button)) return;
+      polling = true;
       try {
-        const local = await service.bridgeFiles.localPath(adapter, video, showProgress);
-        if (!host.contains(button)) return;
-        if (local) { showPlayer(local); return; }
-        if (host.isConnected) window.setTimeout(() => {
-          if (host.isConnected) void checkProgress();
-        }, 1000);
-      } catch (error) { new Notice(errorMessage(error)); }
+        if (video.path) {
+          const local = await service.bridgeFiles.localPath(adapter, video, showProgress);
+          if (!host.contains(button)) return;
+          if (local) { showPlayer(local); return; }
+          if (!video.size) showProgress(0, (await adapter.stat(video.path))?.size ?? 0);
+        } else {
+          const folders = new Set([folder + "/_attachments", service.folder]);
+          let bytes = 0;
+          for (const directory of folders) {
+            if (directory) bytes = Math.max(bytes, await pendingVideoBytes(adapter, directory, video.token));
+          }
+          const percent = video.size ? Math.min(99, Math.floor(bytes * 100 / video.size)) : 0;
+          showProgress(percent, bytes);
+        }
+        failures = 0;
+      } catch (error) {
+        // Files can move during a sync scan. Retry briefly without flooding notices.
+        if (++failures >= 3) {
+          polling = false;
+          status ??= button.createSpan({ cls: "obsidian-memos-receive-status" });
+          status.setText("接收中断，点击重试");
+          new Notice(errorMessage(error));
+          return;
+        }
+      }
+      if (host.isConnected && host.contains(button)) window.setTimeout(() => {
+        if (host.isConnected) void checkProgress();
+      }, 1000);
     };
     button.addEventListener("click", event => {
       event.stopPropagation();
       button.disabled = true;
       service.requestPlayback(video.token);
-      void requestBridgeVideo(adapter, folder, video.token).then(() => {
-        if (!icon.hasClass("is-receiving")) showProgress(0);
-      }).catch(error => { new Notice("接收请求失败：" + errorMessage(error)); })
+      const receive = async (): Promise<void> => {
+        if (!video.path) await requestBridgeVideo(adapter, folder, video.token);
+        this.app.saveLocalStorage?.(key, "requested");
+        failures = 0;
+        if (!polling) await checkProgress();
+        if (video.path && host.contains(button)) await requestBridgeVideo(adapter, folder, video.token);
+      };
+      void receive().catch(error => { new Notice("接收请求失败：" + errorMessage(error)); })
         .finally(() => { button.disabled = false; });
     });
-    if (video.path) await checkProgress();
+    if (state !== "paused" && (video.path || state === "requested" ||
+        await adapter.exists(folder + "/_wxbridge_requests/" + video.token + ".md"))) await checkProgress();
   }
 
   private async startEditing(tagToInsert?: string, editTitle = false): Promise<void> {

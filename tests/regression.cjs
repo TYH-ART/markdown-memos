@@ -1107,6 +1107,13 @@ test('Mobile attachment long-press menu exposes Save to Gallery and Share for me
   assert.deepEqual(menus[0].map(i => i.title), ['保存到相册', '转发', '下载', '删除']);
   assert.deepEqual(menus[1].map(i => i.title), ['转发', '下载', '删除']);
   assert.deepEqual(menus[2].map(i => i.title), ['下载', '删除']);
+  for (const isMobile of [true, false]) {
+    let reset = false;
+    openAttachmentContextMenu({}, { isMobile, isMedia: true, onResetVideo: () => { reset = true; }, onRemove: assert.fail });
+    const action = menus.at(-1).find(i => i.title.includes('恢复为待接收'));
+    action.cb();
+    assert.ok(reset);
+  }
 });
 
 test('Mobile gallery save writes Android DCIM without overwriting and share normalizes media filenames for MIME detection', async () => {
@@ -1352,12 +1359,18 @@ test('out-of-order vault sync assembles verified video bytes without gallery wri
   assert.equal(results[0], results[1]);
   assert.equal(data.get(results[0]).toString(), 'abcdef');
   assert(data.has('.wxbridge-originals/.nomedia'));
+  assert.equal(await files.clearCache(adapter, video), 6);
+  assert(!data.has(results[0]));
+  assert(data.has(path));
+  assert.equal(await files.localPath(adapter, video), results[0]);
+  assert.equal(data.get(results[0]).toString(), 'abcdef');
+  await assert.rejects(files.clearCache(adapter, { ...video, token: '../other' }), /无效/);
   assert(![...data.keys()].some(p => /DCIM|Pictures|Movies|assembling/.test(p)));
 });
 
 test('The cover switches from the receive arrow to a byte-based sector and then to an inline player', async () => {
   let nextCheck;
-  const mocks = { obsidian: { Modal: class {}, FuzzySuggestModal: class {} }, window: { setTimeout: fn => { nextCheck = fn; } } };
+  const mocks = { obsidian: { Notice: class {}, Modal: class {}, FuzzySuggestModal: class {} }, window: { setTimeout: fn => { nextCheck = fn; } } };
   const { MemoCard } = load('src/components/MemoCard.ts', mocks);
   const { BridgeVideoFiles } = load('src/services/WxBridgeVideo.ts', mocks);
   class Element extends EventTarget {
@@ -1379,15 +1392,23 @@ test('The cover switches from the receive arrow to a byte-based sector and then 
     empty() { this.children = []; }
   }
   let bytes = 0, playback;
-  const paths = new Set();
+  const paths = new Set(), states = new Map();
   const adapter = { exists: async path => paths.has(path), mkdir: async path => paths.add(path),
-    write: async path => paths.add(path), stat: async () => bytes ? { type: 'file', size: bytes } : null };
+    write: async path => paths.add(path), stat: async p => bytes && !p.startsWith('.') ? { type: 'file', size: bytes } : null };
   const service = { bridgeFiles: new BridgeVideoFiles(), requestPlayback: token => { playback = token; }, consumePlaybackRequest: () => false };
   const card = { options: { attachmentService: service }, app: { vault: { adapter } }, memo: { file: { parent: { path: 'Memos' } }, attachments: [] } };
   const video = { token: 'd'.repeat(32), path: '', size: 80 };
   const host = new Element();
   host.isConnected = true;
-  const list = { renderAttachment: (host, a) => host.createEl('video', { attr: { src: a.localPath } }) };
+  host.querySelector = () => null;
+  let reset;
+  card.app.loadLocalStorage = key => states.get(key);
+  card.app.saveLocalStorage = (key, value) => states.set(key, value);
+  card.renderBridgeVideo = MemoCard.prototype.renderBridgeVideo;
+  const list = { renderAttachment: (host, a, poster, inline, options) => {
+    reset = options.onResetVideo;
+    host.createEl('video', { attr: { src: a.localPath } });
+  } };
   const render = () => MemoCard.prototype.renderBridgeVideo.call(card, host, list, video);
   await render();
   const [button] = host.children;
@@ -1395,7 +1416,16 @@ test('The cover switches from the receive arrow to a byte-based sector and then 
   button.dispatchEvent(new Event('click'));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(playback, video.token);
-  assert.equal(button.children[0].text, '0%');
+  assert.equal(button.children[0].text, '…');
+  assert.equal(button.children[1].text, '等待同步');
+  paths.add('Memos/_attachments');
+  adapter.list = async () => ({ files: ['Memos/_attachments/original-video-' + video.token + '.mp4'], folders: [] });
+  bytes = 12;
+  video.size = undefined;
+  nextCheck();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(button.children[1].text, '已接收 12 B');
+  video.size = 80;
   host.empty();
   video.path = 'Memos/_attachments/demo.mp4';
   bytes = 20;
@@ -1412,6 +1442,15 @@ test('The cover switches from the receive arrow to a byte-based sector and then 
   nextCheck();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(host.children.map(el => el.tag), ['video']);
+  assert.equal(host.children[0].attrs.src, video.path);
+  reset();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(host.children[0].children[0].text, '↓');
+  host.empty();
+  await render();
+  assert.equal(host.children[0].children[0].text, '↓');
+  host.children[0].dispatchEvent(new Event('click'));
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(host.children[0].attrs.src, video.path);
 });
 
@@ -1593,4 +1632,27 @@ test('Memo gallery cycles from the clicked image on all platforms and targets cu
     await service.openAttachment(items[0]);
     assert.equal(buttons.length, 0);
   }
+});
+
+test('Pending video counts only its own visible chunks without double-counting a parallel file', async () => {
+  const { pendingVideoBytes } = load('src/services/WxBridgeVideo.ts', { obsidian: {} });
+  const token = 'f'.repeat(32), folder = 'Memos/_attachments';
+  const file = folder + '/original-video-' + token + '.mp4', parts = file + '.parts';
+  const adapter = {
+    exists: async () => true,
+    list: async dir => dir === folder ? { files: [file + '.tmp', file], folders: [file.replace(token, 'e'.repeat(32)) + '.parts', parts] }
+      : { files: ['a'.repeat(64) + '.bin', 'b'.repeat(64) + '.bin', 'ignore.tmp'].map(name => dir + '/' + name) },
+    stat: async p => ({ size: p === file ? 6 : p.startsWith(parts + '/') ? 4 : 999 })
+  };
+  assert.equal(await pendingVideoBytes(adapter, folder, token), 8);
+});
+
+test('Legacy video reset only removes the matching private cache file', async () => {
+  const { OriginalTransfers } = load('src/services/WxBridgeOriginal.ts', { obsidian: {} });
+  const service = new OriginalTransfers(), token = 'c'.repeat(32), removed = [];
+  const adapter = { exists: async () => true, remove: async p => removed.push(p) };
+  const item = { original: { token }, mime: 'video/mp4', path: '.wxbridge-originals/' + token + '.mp4' };
+  await assert.rejects(service.clearVideo(adapter, { ...item, path: 'Memos/_attachments/movie.mp4' }));
+  await service.clearVideo(adapter, item);
+  assert.deepEqual(removed, [item.path]);
 });
