@@ -2764,6 +2764,29 @@ body .obsidian-memos-view .obsidian-memos-list-item {
 .obsidian-memos-view .is-drop-before::before { top: 0; }
 .obsidian-memos-view .is-drop-after::after { bottom: 0; }
 
+.obsidian-memos-gallery {
+  position: relative;
+}
+
+.obsidian-memos-gallery > button.clickable-icon {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.48);
+  color: white;
+  --icon-size: 24px;
+}
+
+.obsidian-memos-gallery > button.clickable-icon:hover {
+  background: rgba(0, 0, 0, 0.72);
+}
+
+.obsidian-memos-gallery-left { left: 4px; }
+.obsidian-memos-gallery-right { right: 4px; }
+
 .modal.obsidian-memos-image-preview {
   width: fit-content;
   max-width: min(94vw, 1200px);

@@ -1465,30 +1465,35 @@ var AttachmentService = class {
       new import_obsidian9.Notice(`\u63A5\u6536\u5931\u8D25\uFF1A${errorMessage(error)}`);
     }
   }
-  async openAttachment(attachment) {
+  async openAttachment(attachment, siblings = [attachment]) {
     var _a;
     if (attachment.original) return this.openOriginal(attachment);
     const file = this.resolveAttachmentFile(attachment);
     const isImage = attachment.mime.startsWith("image/") || inferMime((_a = file == null ? void 0 : file.name) != null ? _a : attachment.name).startsWith("image/");
-    if (!file) {
-      if (isImage) {
-        const cloudUrl = this.getFastNoteSyncFileUrl(attachment.path, false);
-        if (cloudUrl) {
-          this.previewImage(cloudUrl, attachment.name, {
-            onSaveToGallery: () => void this.saveAttachmentToGallery(attachment),
-            onShare: () => void this.shareAttachment(attachment)
-          });
-          return;
-        }
-      }
-      new import_obsidian9.Notice(`\u9644\u4EF6\u5C1A\u672A\u540C\u6B65\u5230\u672C\u5730\uFF1A${attachment.name}`);
-      return;
-    }
     if (isImage) {
-      this.previewImage(this.app.vault.getResourcePath(file), attachment.name, {
-        onSaveToGallery: () => void this.saveAttachmentToGallery(attachment),
-        onShare: () => void this.shareAttachment(attachment)
-      });
+      const images = [];
+      let index = -1;
+      for (const item of siblings) {
+        const current = item.path === attachment.path;
+        if (item.original || !current && !item.mime.startsWith("image/") && !inferMime(item.name).startsWith("image/")) continue;
+        const local = current ? file : this.resolveAttachmentFile(item);
+        const url = local ? this.app.vault.getResourcePath(local) : this.getFastNoteSyncFileUrl(item.path, false);
+        if (!url) continue;
+        if (current && index < 0) index = images.length;
+        images.push({
+          url,
+          name: item.name,
+          onSaveToGallery: () => void this.saveAttachmentToGallery(item),
+          onShare: () => void this.shareAttachment(item)
+        });
+      }
+      if (index >= 0) {
+        this.showImages(images, index);
+        return;
+      }
+    }
+    if (!file) {
+      new import_obsidian9.Notice(`\u9644\u4EF6\u5C1A\u672A\u540C\u6B65\u5230\u672C\u5730\uFF1A${attachment.name}`);
       return;
     }
     try {
@@ -1500,15 +1505,38 @@ var AttachmentService = class {
     }
   }
   previewImage(url, name, mobileActions) {
+    this.showImages([{ url, name, ...mobileActions }], 0);
+  }
+  showImages(images, index) {
     var _a;
     const modal = new import_obsidian9.Modal(this.app);
+    const { name, url } = images[index];
     modal.setTitle(name);
     modal.modalEl.addClass("obsidian-memos-image-preview");
-    const img = modal.contentEl.createEl("img", { attr: { src: url, alt: name } });
-    if (img && ((_a = import_obsidian9.Platform) == null ? void 0 : _a.isMobile) && mobileActions && (mobileActions.onSaveToGallery || mobileActions.onShare)) {
+    const host = images.length > 1 ? modal.contentEl.createDiv({ cls: "obsidian-memos-gallery" }) : modal.contentEl;
+    const img = host.createEl("img", { attr: { src: url, alt: name } });
+    if (images.length > 1) {
+      for (const step of [-1, 1]) {
+        const side = step < 0 ? "left" : "right";
+        const button = host.createEl("button", {
+          cls: `clickable-icon obsidian-memos-gallery-${side}`,
+          attr: { type: "button", "aria-label": step < 0 ? "\u4E0A\u4E00\u5F20" : "\u4E0B\u4E00\u5F20" }
+        });
+        (0, import_obsidian9.setIcon)(button, "chevron-" + side);
+        button.addEventListener("click", () => {
+          index = (index + step + images.length) % images.length;
+          const next = images[index];
+          modal.setTitle(next.name);
+          img.alt = next.name;
+          img.src = next.url;
+        });
+      }
+    }
+    if (img && ((_a = import_obsidian9.Platform) == null ? void 0 : _a.isMobile) && (images[index].onSaveToGallery || images[index].onShare)) {
       img.addEventListener("contextmenu", (event) => {
         event.preventDefault();
         event.stopPropagation();
+        const mobileActions = images[index];
         const menu = new import_obsidian9.Menu();
         if (mobileActions.onSaveToGallery) {
           menu.addItem((entry) => entry.setTitle("\u4FDD\u5B58\u5230\u76F8\u518C").setIcon("image-down").onClick(mobileActions.onSaveToGallery));
@@ -2728,10 +2756,10 @@ var MemoAttachmentList = class {
     const section = container.createDiv({ cls: "obsidian-memos-attachments" });
     const grid = section.createDiv({ cls: "obsidian-memos-attachments__grid" });
     for (const attachment of attachments) {
-      this.renderAttachment(grid, attachment);
+      this.renderAttachment(grid, attachment, void 0, false, attachments);
     }
   }
-  renderAttachment(container, attachment, coverUrl, inlineVideo = false) {
+  renderAttachment(container, attachment, coverUrl, inlineVideo = false, siblings) {
     var _a;
     if (!attachment.mime || attachment.mime === "application/octet-stream") attachment = { ...attachment, mime: inferMime(attachment.name) };
     const isMedia = isMediaAttachment(attachment.name, attachment.mime);
@@ -2810,7 +2838,7 @@ var MemoAttachmentList = class {
       }
       if (player) return;
       if (attachment.original) openOriginal();
-      else void this.attachmentService.openAttachment(attachment);
+      else void this.attachmentService.openAttachment(attachment, siblings);
     });
     const showMenu = (event) => {
       var _a2, _b;
@@ -3341,11 +3369,20 @@ var MemoCard = class {
   get path() {
     return this.memo.file.path;
   }
+  windowsImageState() {
+    var _a;
+    if (!((_a = import_obsidian18.Platform) == null ? void 0 : _a.isWin)) return void 0;
+    return JSON.stringify(this.memo.attachments.filter((a) => !a.original && (a.mime.startsWith("image/") || inferMime(a.name).startsWith("image/"))).map((a) => {
+      const file = this.app.vault.getFileByPath(a.path);
+      return file && [file.path, file.stat.size, file.stat.mtime];
+    }));
+  }
   canReuse(memo, notebookName) {
+    var _a;
     if (this.article.hasClass("is-editing") || this.memo.file !== memo.file || this.options.notebookName !== notebookName || this.memo.content !== memo.content) return false;
     const snapshot = (record) => JSON.stringify({ ...record, file: void 0, content: void 0 });
     try {
-      return snapshot(this.memo) === snapshot(memo);
+      return snapshot(this.memo) === snapshot(memo) && (!((_a = import_obsidian18.Platform) == null ? void 0 : _a.isWin) || this.imageState === this.windowsImageState());
     } catch (e) {
       return false;
     }
@@ -3363,6 +3400,7 @@ var MemoCard = class {
   }
   async renderDisplay() {
     var _a, _b, _c, _d, _e, _f;
+    this.imageState = this.windowsImageState();
     (_a = this.stopSelection) == null ? void 0 : _a.call(this);
     if ((_c = (_b = this.options).isMobileLayout) == null ? void 0 : _c.call(_b)) this.stopSelection = bindMobileSelection(this.display);
     this.unloadMarkdownChild();

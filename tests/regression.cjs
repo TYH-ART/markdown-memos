@@ -1520,3 +1520,77 @@ test('Mobile refresh still uses the full mobile rendering path', async () => {
   assert.equal(host.clears, 2);
   assert.equal(host.renders, 11);
 });
+
+test('Windows refreshes cached cards when synced image data arrives', () => {
+  const Platform = { isWin: true };
+  const { MemoCard } = load('src/components/MemoCard.ts', { obsidian: { Platform, Modal: class {}, FuzzySuggestModal: class {} } });
+  const memo = { file: {}, attachments: [{ path: 'a.jpg', name: 'a.jpg', mime: 'image/jpeg' }] };
+  let file = null;
+  const card = Object.assign(Object.create(MemoCard.prototype), {
+    memo, options: {}, article: { hasClass: () => false }, app: { vault: { getFileByPath: () => file } }
+  });
+  card.imageState = card.windowsImageState();
+  assert.ok(card.canReuse(memo));
+  file = { path: 'a.jpg', stat: { size: 0, mtime: 1 } };
+  assert.equal(card.canReuse(memo), false);
+  card.imageState = card.windowsImageState();
+  file.stat.size = 42;
+  assert.equal(card.canReuse(memo), false);
+  Platform.isWin = false;
+  assert.ok(card.canReuse(memo));
+});
+
+test('Memo gallery cycles from the clicked image on all platforms and targets current mobile actions', async () => {
+  for (const os of ['isWin', 'isMacOS', 'isIosApp', 'isAndroidApp']) {
+    const isMobile = os.endsWith('App');
+    const buttons = [], actions = [], calls = [];
+    let img, title;
+    class TFile {}
+    class Modal {
+      modalEl = { addClass() {} };
+      contentEl = {
+        createDiv() { return this; },
+        createEl(tag, options) {
+          const el = Object.assign(new EventTarget(), options.attr);
+          if (tag === 'img') img = el;
+          else buttons.push(el);
+          return el;
+        }
+      };
+      setTitle(value) { title = value; }
+      open() {}
+    }
+    class Menu {
+      addItem(fn) { fn(this); }
+      setTitle() { return this; }
+      setIcon() { return this; }
+      onClick(fn) { actions.push(fn); }
+      showAtMouseEvent() {}
+    }
+    const { AttachmentService } = load('src/services/AttachmentService.ts', { obsidian: {
+      Platform: { [os]: true, isMobile }, Modal, Menu, TFile, FuzzySuggestModal: class {}, setIcon() {}
+    } });
+    const app = { vault: { getAbstractFileByPath: path => Object.assign(new TFile(), { name: path, path }), getResourcePath: file => file.path } };
+    const service = new AttachmentService(app, {}, () => ({}));
+    service.saveAttachmentToGallery = a => calls.push(a.name);
+    service.shareAttachment = a => calls.push(a.name);
+    const items = ['a.jpg', 'b.pdf', 'c.png', 'd.jpg'].map(name => ({ name, path: name, mime: 'application/octet-stream' }));
+    await service.openAttachment(items[2], items);
+    assert.equal(title, 'c.png');
+    assert.equal(buttons.length, 2);
+    send(buttons[0], 'click');
+    assert.equal(img.src, 'a.jpg');
+    send(buttons[0], 'click');
+    assert.equal(title, 'd.jpg');
+    if (isMobile) {
+      send(img, 'contextmenu');
+      actions.forEach(fn => fn());
+      assert.deepEqual(calls, ['d.jpg', 'd.jpg']);
+    }
+    send(buttons[1], 'click');
+    assert.equal(img.alt, 'a.jpg');
+    buttons.length = 0;
+    await service.openAttachment(items[0]);
+    assert.equal(buttons.length, 0);
+  }
+});

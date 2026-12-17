@@ -22,11 +22,11 @@ export class MemoAttachmentList {
     const section = container.createDiv({ cls: "obsidian-memos-attachments" });
     const grid = section.createDiv({ cls: "obsidian-memos-attachments__grid" });
     for (const attachment of attachments) {
-      this.renderAttachment(grid, attachment);
+      this.renderAttachment(grid, attachment, undefined, false, attachments);
     }
   }
 
-  public renderAttachment(container: HTMLElement, attachment: MemoAttachment, coverUrl?: string, inlineVideo = false): void {
+  public renderAttachment(container: HTMLElement, attachment: MemoAttachment, coverUrl?: string, inlineVideo = false, siblings?: MemoAttachment[]): void {
     if (!attachment.mime || attachment.mime === "application/octet-stream") attachment = { ...attachment, mime: inferMime(attachment.name) };
     const isMedia = isMediaAttachment(attachment.name, attachment.mime);
     const item = container.createDiv({
@@ -101,7 +101,7 @@ export class MemoAttachmentList {
       if (held) { held = false; return; }
       if (player) return;
       if (attachment.original) openOriginal();
-      else void this.attachmentService.openAttachment(attachment);
+      else void this.attachmentService.openAttachment(attachment, siblings);
     });
     const showMenu = (event: MouseEvent): void => {
       event.preventDefault();

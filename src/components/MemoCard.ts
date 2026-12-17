@@ -157,13 +157,26 @@ export class MemoCard {
     return this.memo.file.path;
   }
 
+  private imageState?: string;
+
+  private windowsImageState(): string | undefined {
+    if (!Platform?.isWin) return undefined;
+    // Sync can create the memo before its photos. Snapshot values because TFile is mutable.
+    return JSON.stringify(this.memo.attachments
+      .filter(a => !a.original && (a.mime.startsWith("image/") || inferMime(a.name).startsWith("image/")))
+      .map(a => {
+        const file = this.app.vault.getFileByPath(a.path);
+        return file && [file.path, file.stat.size, file.stat.mtime];
+      }));
+  }
+
   public canReuse(memo: MemoRecord, notebookName?: string): boolean {
     if (this.article.hasClass("is-editing") || this.memo.file !== memo.file ||
         this.options.notebookName !== notebookName || this.memo.content !== memo.content) return false;
     // TFile is mutable and links back to the vault. Compare only memo data.
     const snapshot = (record: MemoRecord) => JSON.stringify({ ...record, file: undefined, content: undefined });
     try {
-      return snapshot(this.memo) === snapshot(memo);
+      return snapshot(this.memo) === snapshot(memo) && (!Platform?.isWin || this.imageState === this.windowsImageState());
     } catch {
       return false;
     }
@@ -183,6 +196,7 @@ export class MemoCard {
 
 
   private async renderDisplay(): Promise<void> {
+    this.imageState = this.windowsImageState();
     this.stopSelection?.();
     if (this.options.isMobileLayout?.()) this.stopSelection = bindMobileSelection(this.display);
     this.unloadMarkdownChild();

@@ -2,7 +2,7 @@ import { uploadVideoPoster } from "./VideoThumbnail";
 import { excludeFromAndroidGallery } from "./AndroidGallery";
 import { BridgeVideoFiles, bridgeVideos } from "./WxBridgeVideo";
 import { OriginalTransfers } from "./WxBridgeOriginal";
-import { App, FuzzySuggestModal, Menu, Modal, normalizePath, Notice, Platform, requestUrl, TFile, TFolder } from "obsidian";
+import { App, FuzzySuggestModal, Menu, Modal, normalizePath, Notice, Platform, requestUrl, setIcon, TFile, TFolder } from "obsidian";
 import type { MemoAttachment, ObsidianMemosSettings } from "../types";
 import { errorMessage, formatMemoBasename, normalizeMemoFolder } from "../utils";
 import type { MemoRepository } from "./MemoRepository";
@@ -35,6 +35,13 @@ function fnsHashContent(content: string): string {
     hash &= hash;
   }
   return String(hash);
+}
+
+interface PreviewImage {
+  url: string;
+  name: string;
+  onSaveToGallery?: () => void;
+  onShare?: () => void;
 }
 
 export class AttachmentService {
@@ -270,29 +277,33 @@ export class AttachmentService {
     }
   }
 
-  public async openAttachment(attachment: MemoAttachment): Promise<void> {
+  public async openAttachment(attachment: MemoAttachment, siblings: MemoAttachment[] = [attachment]): Promise<void> {
     if (attachment.original) return this.openOriginal(attachment);
     const file = this.resolveAttachmentFile(attachment);
     const isImage = attachment.mime.startsWith("image/") || inferMime(file?.name ?? attachment.name).startsWith("image/");
-    if (!file) {
-      if (isImage) {
-        const cloudUrl = this.getFastNoteSyncFileUrl(attachment.path, false);
-        if (cloudUrl) {
-          this.previewImage(cloudUrl, attachment.name, {
-            onSaveToGallery: () => void this.saveAttachmentToGallery(attachment),
-            onShare: () => void this.shareAttachment(attachment),
-          });
-          return;
-        }
-      }
-      new Notice(`附件尚未同步到本地：${attachment.name}`);
-      return;
-    }
     if (isImage) {
-      this.previewImage(this.app.vault.getResourcePath(file), attachment.name, {
-        onSaveToGallery: () => void this.saveAttachmentToGallery(attachment),
-        onShare: () => void this.shareAttachment(attachment),
-      });
+      const images: PreviewImage[] = [];
+      let index = -1;
+      for (const item of siblings) {
+        const current = item.path === attachment.path;
+        if (item.original || (!current && !item.mime.startsWith("image/") && !inferMime(item.name).startsWith("image/"))) continue;
+        const local = current ? file : this.resolveAttachmentFile(item);
+        const url = local ? this.app.vault.getResourcePath(local) : this.getFastNoteSyncFileUrl(item.path, false);
+        if (!url) continue;
+        if (current && index < 0) index = images.length;
+        images.push({
+          url, name: item.name,
+          onSaveToGallery: () => void this.saveAttachmentToGallery(item),
+          onShare: () => void this.shareAttachment(item),
+        });
+      }
+      if (index >= 0) {
+        this.showImages(images, index);
+        return;
+      }
+    }
+    if (!file) {
+      new Notice(`附件尚未同步到本地：${attachment.name}`);
       return;
     }
     try {
@@ -309,14 +320,38 @@ export class AttachmentService {
     name: string,
     mobileActions?: { onSaveToGallery?: () => void; onShare?: () => void },
   ): void {
+    this.showImages([{ url, name, ...mobileActions }], 0);
+  }
+
+  private showImages(images: PreviewImage[], index: number): void {
     const modal = new Modal(this.app);
+    const { name, url } = images[index];
     modal.setTitle(name);
     modal.modalEl.addClass("obsidian-memos-image-preview");
-    const img = modal.contentEl.createEl("img", { attr: { src: url, alt: name } });
-    if (img && Platform?.isMobile && mobileActions && (mobileActions.onSaveToGallery || mobileActions.onShare)) {
+    const host = images.length > 1 ? modal.contentEl.createDiv({ cls: "obsidian-memos-gallery" }) : modal.contentEl;
+    const img = host.createEl("img", { attr: { src: url, alt: name } });
+    if (images.length > 1) {
+      for (const step of [-1, 1]) {
+        const side = step < 0 ? "left" : "right";
+        const button = host.createEl("button", {
+          cls: `clickable-icon obsidian-memos-gallery-${side}`,
+          attr: { type: "button", "aria-label": step < 0 ? "上一张" : "下一张" },
+        });
+        setIcon(button, "chevron-" + side);
+        button.addEventListener("click", () => {
+          index = (index + step + images.length) % images.length;
+          const next = images[index];
+          modal.setTitle(next.name);
+          img.alt = next.name;
+          img.src = next.url;
+        });
+      }
+    }
+    if (img && Platform?.isMobile && (images[index].onSaveToGallery || images[index].onShare)) {
       img.addEventListener("contextmenu", (event: MouseEvent) => {
         event.preventDefault();
         event.stopPropagation();
+        const mobileActions = images[index];
         const menu = new Menu();
         if (mobileActions.onSaveToGallery) {
           menu.addItem((entry) => entry.setTitle("保存到相册").setIcon("image-down").onClick(mobileActions.onSaveToGallery!));
