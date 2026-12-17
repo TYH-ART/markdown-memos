@@ -76,7 +76,12 @@ export async function pendingVideoBytes(adapter: DataAdapter, folder: string, to
   return Math.max(bytes, sizes.reduce((a, b) => a + b, 0));
 }
 
-function cachePath(video: BridgeVideo): string {
+export async function videoDigest(data: ArrayBuffer): Promise<string> {
+  const hash = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function cachePath(video: BridgeVideo): string {
   const ext = /\.(mp4|mov|webm|m4v|mkv|ogv|3gp|avi)$/i.exec(video.path);
   if (!ext || !tokenPattern.test(video.token)) throw new Error("无效的视频缓存路径");
   return ".wxbridge-originals/" + video.token + ext[0];
@@ -101,14 +106,14 @@ export class BridgeVideoFiles {
     const size = video.size;
     if (!size) return;
     const fileBytes = file?.type === "file" && file.size < size ? file.size : 0;
+    const folder = ".wxbridge-originals";
+    const cached = cachePath(video);
+    if ((await adapter.stat(cached))?.size === size) return cached;
     const parts = video.parts;
     if (!parts) {
       onProgress?.(Math.floor(100 * fileBytes / size), fileBytes);
       return;
     }
-    const folder = ".wxbridge-originals";
-    const cached = cachePath(video);
-    if ((await adapter.stat(cached))?.size === size) return cached;
     const paths = parts.map(hash => video.path + ".parts/" + hash + ".bin");
     const stats = await Promise.all(paths.map(path => adapter.stat(path)));
     const partBytes = stats.reduce((n, stat) => n + (stat?.type === "file" ? stat.size : 0), 0);
@@ -124,7 +129,20 @@ export class BridgeVideoFiles {
     return assembly;
   }
 
-  private async assemble(adapter: DataAdapter, folder: string, cached: string, paths: string[], parts: string[], size: number): Promise<string> {
+  public async restore(adapter: DataAdapter, video: BridgeVideo, read: (path: string) => Promise<ArrayBuffer>,
+    progress: (percent: number, bytes: number) => void): Promise<string> {
+    if (!video.size) throw new Error("未知的视频大小");
+    const current = this.active.get(video.path);
+    if (current) return current;
+    const paths = video.parts?.map(hash => video.path + ".parts/" + hash + ".bin") ?? [video.path];
+    const job = this.assemble(adapter, ".wxbridge-originals", cachePath(video), paths, video.parts ?? [], video.size, read, progress)
+      .finally(() => this.active.delete(video.path));
+    this.active.set(video.path, job);
+    return job;
+  }
+
+  private async assemble(adapter: DataAdapter, folder: string, cached: string, paths: string[], parts: string[], size: number,
+    read = (path: string) => adapter.readBinary(path), progress?: (percent: number, bytes: number) => void): Promise<string> {
     await ensureDirectory(adapter, folder);
     await excludeFromAndroidGallery(adapter, folder);
     const temp = cached + ".assembling";
@@ -133,13 +151,15 @@ export class BridgeVideoFiles {
       await adapter.writeBinary(temp, new ArrayBuffer(0));
       let offset = 0;
       for (const [index, path] of paths.entries()) {
-        const data = await adapter.readBinary(path);
-        const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)), b => b.toString(16).padStart(2, "0")).join("");
-        if (digest !== parts[index]) throw new Error("视频分片校验失败，请重新同步附件");
+        const data = await read(path);
+        if (!data.byteLength || offset + data.byteLength > size) throw new Error("视频数据大小不符");
+        if (parts.length && await videoDigest(data) !== parts[index]) throw new Error("视频分片校验失败，请重新同步附件");
         if (requireApiVersion("1.12.3")) await adapter.appendBinary(temp, data);
         else buffer?.set(new Uint8Array(data), offset);
         offset += data.byteLength;
+        progress?.(Math.min(99, Math.floor(100 * offset / size)), offset);
       }
+      if (offset !== size) throw new Error("视频未接收完整");
       if (buffer) await adapter.writeBinary(temp, buffer.buffer);
       if ((await adapter.stat(temp))?.size !== size) throw new Error("视频未接收完整");
       if (await adapter.exists(cached)) await adapter.remove(cached);

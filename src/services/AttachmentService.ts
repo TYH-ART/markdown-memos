@@ -1,3 +1,4 @@
+import { fnsHashContent, LocalVideoStorage } from "./LocalVideoStorage";
 import { uploadVideoPoster } from "./VideoThumbnail";
 import { excludeFromAndroidGallery } from "./AndroidGallery";
 import { BridgeVideoFiles, bridgeVideos } from "./WxBridgeVideo";
@@ -28,15 +29,6 @@ function safeNormalizePath(path: string): string {
   return typeof normalizePath === "function" ? normalizePath(cleaned) : cleaned;
 }
 
-function fnsHashContent(content: string): string {
-  let hash = 0;
-  for (let i = 0; i < content.length; i += 1) {
-    hash = (hash << 5) - hash + content.charCodeAt(i);
-    hash &= hash;
-  }
-  return String(hash);
-}
-
 interface PreviewImage {
   url: string;
   name: string;
@@ -59,6 +51,7 @@ export class AttachmentService {
   }
 
   public readonly bridgeFiles = new BridgeVideoFiles();
+  public readonly localVideos = new LocalVideoStorage(this.app, this.bridgeFiles);
   public readonly originals = new OriginalTransfers();
   public constructor(
     private readonly app: App,

@@ -2,7 +2,7 @@
 export function bindMobileDoubleTap(
   root: HTMLElement,
   canEdit: (target: EventTarget | null) => boolean,
-  edit: () => void,
+  edit: (event: MouseEvent) => void,
 ): void {
   let down: PointerEvent | undefined;
   let last: PointerEvent | undefined;
@@ -34,7 +34,7 @@ export function bindMobileDoubleTap(
         Math.hypot(event.clientX - last.clientX, event.clientY - last.clientY) <= 24) {
       last = undefined;
       ignoreClickUntil = event.timeStamp + 450;
-      edit();
+      edit(event);
     } else {
       last = event;
     }
@@ -51,6 +51,6 @@ export function bindMobileDoubleTap(
     event.preventDefault();
     event.stopPropagation();
     reset();
-    edit();
+    edit(event);
   });
 }

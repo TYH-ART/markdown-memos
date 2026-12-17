@@ -174,7 +174,7 @@ export interface AttachmentMenuActions {
 export function openAttachmentContextMenu(event: MouseEvent, actions: AttachmentMenuActions): void {
   const menu = new Menu();
   const reset = actions.onResetVideo;
-  if (reset) menu.addItem(entry => entry.setTitle("恢复为待接收（清除本机缓存）").setIcon("rotate-ccw").onClick(reset));
+  if (reset) menu.addItem(entry => entry.setTitle("恢复为待接收（释放本机空间）").setIcon("rotate-ccw").onClick(reset));
   if (actions.isMobile) {
     if (actions.isMedia) {
       menu.addItem((entry) => entry.setTitle("保存到相册").setIcon("image-down").onClick(actions.onSaveToGallery));

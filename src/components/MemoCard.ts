@@ -1,3 +1,4 @@
+import { localVideoKey } from "../services/LocalVideoStorage";
 import { bridgeVideos, pendingVideoBytes, requestBridgeVideo, withoutBridgeEmbed, type BridgeVideo } from "../services/WxBridgeVideo";
 import { inferMime } from "../services/AttachmentService";
 import { mobileVideoNote } from "./MobileVideoNote";
@@ -11,7 +12,7 @@ import { formatFileSize, MemoAttachmentList } from "./MemoAttachmentList";
 import { openReadingCopyMenu, openTextEditingMenu } from "./TextEditingMenu";
 import { bindTitleToBody } from "./TitleBodyInput";
 import { bindMobileDoubleTap } from "./MobileDoubleTap";
-import { resizeEditor } from "./EditorSizing";
+import { preserveEditPosition, resizeEditor } from "./EditorSizing";
 
 export interface MemoCardOptions {
   onChanged: () => Promise<void>;
@@ -128,7 +129,7 @@ export class MemoCard {
           const body = this.editorTextarea?.value ?? "";
           void this.finishEditing(joinMemoContent(title, body));
         } else {
-          void this.startEditing(undefined, Boolean(target?.closest(".obsidian-memos-card__title")));
+          void this.startEditing(undefined, Boolean(target?.closest(".obsidian-memos-card__title")), event);
         }
       }
     });
@@ -145,7 +146,7 @@ export class MemoCard {
       bindMobileDoubleTap(this.article, target =>
         !this.article.hasClass("is-editing") && !this.display.hasClass("has-mobile-selection") &&
         target instanceof Element && !target.closest("a, button, input, textarea, select, [role=button], .obsidian-memos-attachments"),
-        () => void this.startEditing());
+        event => void this.startEditing(undefined, event.target instanceof Element && !!event.target.closest(".obsidian-memos-card__title"), event));
     }
   }
 
@@ -290,18 +291,21 @@ export class MemoCard {
     const adapter = this.app.vault.adapter;
     const key = "markdown-memos-video-" + video.token;
     const state: unknown = this.app.loadLocalStorage?.(key);
+    const folder = this.memo.file.parent?.path ?? this.repository.folder;
+    const offloaded = video.path && this.app.loadLocalStorage?.(localVideoKey(video)) === video.path;
     const reset = async (): Promise<void> => {
+      const checking = new Notice("正在核对云端副本…", 0);
       const player = host.querySelector("video");
       player?.pause();
       player?.removeAttribute("src");
       player?.load();
       try {
-        const bytes = await service.bridgeFiles.clearCache(adapter, video);
+        const bytes = await service.localVideos.offload(video, [folder + "/_attachments", service.folder]);
         this.app.saveLocalStorage(key, "paused");
-        new Notice(bytes ? "已清除本机缓存 " + formatFileSize(bytes) : "已恢复为待接收，视频在同步目录中，未删除同步文件");
+        new Notice("已恢复为待接收，本机释放 " + formatFileSize(bytes));
       } catch (error) {
-        new Notice("清除缓存失败：" + errorMessage(error));
-      }
+        new Notice("清理未完成：" + errorMessage(error));
+      } finally { checking.hide(); }
       host.empty();
       await this.renderBridgeVideo(host, list, video);
     };
@@ -323,7 +327,6 @@ export class MemoCard {
     const icon = button.createSpan({ cls: "obsidian-memos-receive-icon", text: "↓" });
     if (video.duration) button.createSpan({ cls: "obsidian-memos-video-duration",
       text: Math.floor(video.duration / 60) + ":" + String(video.duration % 60).padStart(2, "0") });
-    const folder = this.memo.file.parent?.path ?? this.repository.folder;
     let status: HTMLElement | undefined;
     const showProgress = (value: number, bytes: number): void => {
       icon.addClass("is-receiving");
@@ -377,24 +380,42 @@ export class MemoCard {
       button.disabled = true;
       service.requestPlayback(video.token);
       const receive = async (): Promise<void> => {
+        if (offloaded) {
+          showProgress(0, 0);
+          const local = await service.localVideos.restore(video, showProgress);
+          this.app.saveLocalStorage(key, null);
+          if (host.contains(button)) showPlayer(local);
+          return;
+        }
         if (!video.path) await requestBridgeVideo(adapter, folder, video.token);
         this.app.saveLocalStorage?.(key, "requested");
         failures = 0;
         if (!polling) await checkProgress();
         if (video.path && host.contains(button)) await requestBridgeVideo(adapter, folder, video.token);
       };
-      void receive().catch(error => { new Notice("接收请求失败：" + errorMessage(error)); })
+      void receive().catch(error => {
+        status?.setText("接收失败，点击重试");
+        new Notice("接收请求失败：" + errorMessage(error));
+      })
         .finally(() => { button.disabled = false; });
     });
+    if (offloaded) {
+      if (state === "paused") return;
+      const local = await service.bridgeFiles.localPath(adapter, video);
+      if (local) showPlayer(local);
+      return;
+    }
     if (state !== "paused" && (video.path || state === "requested" ||
         await adapter.exists(folder + "/_wxbridge_requests/" + video.token + ".md"))) await checkProgress();
   }
 
-  private async startEditing(tagToInsert?: string, editTitle = false): Promise<void> {
+  private async startEditing(tagToInsert?: string, editTitle = false, event?: MouseEvent): Promise<void> {
     if (this.article.hasClass("is-editing")) {
       if (tagToInsert) this.insertTagIntoEditor(tagToInsert);
       return;
     }
+    const parts = splitMemoContent(this.memo.content);
+    const focusEditor = preserveEditPosition(this.article, editTitle ? parts.title : parts.body, event);
     this.unloadMarkdownChild();
     this.display.empty();
     this.stopSelection?.();
@@ -402,7 +423,6 @@ export class MemoCard {
     this.options.onEditingChange?.(true);
     this.lastPersistedContent = this.memo.content;
 
-    const parts = splitMemoContent(this.memo.content);
     const editor = this.display.createDiv({ cls: "obsidian-memos-card__editor-shell" });
     const titleField = editor.createDiv({ cls: "obsidian-memos-card__editor-field is-title" });
     const titleMirror = titleField.createDiv({ cls: "obsidian-memos-card__editor-mirror" });
@@ -461,8 +481,7 @@ export class MemoCard {
     resizeEditor(titleInput);
     resizeEditor(textarea);
     const initialTarget = tagToInsert || editTitle ? titleInput : textarea;
-    initialTarget.focus({ preventScroll: true });
-    initialTarget.setSelectionRange(initialTarget.value.length, initialTarget.value.length);
+    focusEditor(initialTarget);
   }
 
   private async openMoveMenu(event: MouseEvent): Promise<void> {
