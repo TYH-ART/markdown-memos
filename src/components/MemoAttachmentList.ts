@@ -26,7 +26,7 @@ export class MemoAttachmentList {
     }
   }
 
-  public renderAttachment(container: HTMLElement, attachment: MemoAttachment, coverUrl?: string, inlineVideo = false, options: { siblings?: MemoAttachment[]; onResetVideo?: () => void } = {}): void {
+  public renderAttachment(container: HTMLElement, attachment: MemoAttachment, coverUrl?: string, inlineVideo = false, options: { siblings?: MemoAttachment[] } = {}): void {
     if (!attachment.mime || attachment.mime === "application/octet-stream") attachment = { ...attachment, mime: inferMime(attachment.name) };
     const isMedia = isMediaAttachment(attachment.name, attachment.mime);
     const item = container.createDiv({
@@ -103,21 +103,6 @@ export class MemoAttachmentList {
       if (attachment.original) openOriginal();
       else void this.attachmentService.openAttachment(attachment, options.siblings);
     });
-    const resetOriginal = async (): Promise<void> => {
-      player?.pause();
-      player?.removeAttribute("src");
-      player?.load();
-      try {
-        await this.attachmentService.clearOriginalVideo(attachment);
-        new Notice("已清除视频缓存");
-      } catch (error) {
-        new Notice("清除缓存失败：" + errorMessage(error));
-      }
-      const replacement = container.createDiv();
-      this.renderAttachment(replacement, attachment, coverUrl, inlineVideo, options);
-      item.replaceWith(...Array.from(replacement.childNodes));
-      replacement.remove();
-    };
     const showMenu = (event: MouseEvent): void => {
       event.preventDefault();
       event.stopPropagation();
@@ -129,7 +114,6 @@ export class MemoAttachmentList {
         onShare: () => void this.attachmentService.shareAttachment(attachment),
         onDownload: () => void this.attachmentService.downloadAttachment(attachment),
         onRemove: () => void this.onRemove(attachment),
-        onResetVideo: options.onResetVideo ?? (attachment.original && attachment.mime.startsWith("video/") && !ring ? () => void resetOriginal() : undefined),
         onOriginal: (attachment.size ?? 0) > originalThreshold ? openOriginal : undefined,
       });
     };
@@ -167,14 +151,11 @@ export interface AttachmentMenuActions {
   onShare: () => void;
   onDownload: () => void;
   onRemove: () => void;
-  onResetVideo?: () => void;
   onOriginal?: () => void;
 }
 
 export function openAttachmentContextMenu(event: MouseEvent, actions: AttachmentMenuActions): void {
   const menu = new Menu();
-  const reset = actions.onResetVideo;
-  if (reset) menu.addItem(entry => entry.setTitle("恢复为待接收").setIcon("rotate-ccw").onClick(reset));
   if (actions.isMobile) {
     if (actions.isMedia) {
       menu.addItem((entry) => entry.setTitle("保存到相册").setIcon("image-down").onClick(actions.onSaveToGallery));

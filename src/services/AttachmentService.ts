@@ -1,7 +1,7 @@
-import { fnsHashContent, LocalVideoStorage } from "./LocalVideoStorage";
+import { fnsHashContent, localVideoKey } from "./LocalVideoStorage";
 import { uploadVideoPoster } from "./VideoThumbnail";
 import { excludeFromAndroidGallery } from "./AndroidGallery";
-import { BridgeVideoFiles, bridgeVideos } from "./WxBridgeVideo";
+import { BridgeVideoFiles, bridgeVideos, type BridgeVideo } from "./WxBridgeVideo";
 import { OriginalTransfers } from "./WxBridgeOriginal";
 import { App, FuzzySuggestModal, Menu, Modal, normalizePath, Notice, Platform, requestUrl, setIcon, TFile, TFolder } from "obsidian";
 import type { MemoAttachment, ObsidianMemosSettings } from "../types";
@@ -51,7 +51,6 @@ export class AttachmentService {
   }
 
   public readonly bridgeFiles = new BridgeVideoFiles();
-  public readonly localVideos = new LocalVideoStorage(this.app, this.bridgeFiles);
   public readonly originals = new OriginalTransfers();
   public constructor(
     private readonly app: App,
@@ -76,10 +75,6 @@ export class AttachmentService {
       if (folder !== ".wxbridge-originals" && !await adapter.exists(folder)) await this.ensureFolder(folder);
       await excludeFromAndroidGallery(adapter, folder);
     }
-  }
-
-  public async clearOriginalVideo(attachment: MemoAttachment): Promise<void> {
-    await this.originals.clearVideo(this.app.vault.adapter, attachment);
   }
 
   public async mobileVideoUrl(attachment: MemoAttachment, receive: boolean, progress?: (p: number) => void): Promise<string | undefined> {
@@ -219,6 +214,16 @@ export class AttachmentService {
     } catch {
       return undefined;
     }
+  }
+
+  // Read-only recovery for copies removed by versions 1.0.9–1.0.11.
+  public async recoverLegacyVideo(video: BridgeVideo, progress: (percent: number, bytes: number) => void): Promise<string> {
+    if (!video.path || this.app.loadLocalStorage(localVideoKey(video)) !== video.path) throw new Error("本机视频记录已变更");
+    return this.bridgeFiles.restore(this.app.vault.adapter, video, async path => {
+      const data = await this.fetchFromFastNoteSync({ path, name: path, mime: "application/octet-stream", managed: true });
+      if (!data) throw new Error("无法下载旧版移除的视频，请检查同步权限和网络");
+      return data;
+    }, progress);
   }
 
   private async readAttachmentBinary(attachment: MemoAttachment): Promise<ArrayBuffer | undefined> {

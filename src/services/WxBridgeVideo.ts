@@ -91,15 +91,6 @@ export function cachePath(video: BridgeVideo): string {
 }
 
 export class BridgeVideoFiles {
-  public async clearCache(adapter: DataAdapter, video: BridgeVideo): Promise<number> {
-    if (this.active.has(video.path)) throw new Error("视频正在合并，请稍后重试");
-    const path = cachePath(video);
-    const stat = await adapter.stat(path);
-    if (stat?.type !== "file") return 0;
-    await adapter.remove(path);
-    return stat.size;
-  }
-
   private readonly active = new Map<string, Promise<string>>();
 
   public async localPath(adapter: DataAdapter, video: BridgeVideo, onProgress?: (percent: number, bytes: number) => void, active = new Map<string, number>()): Promise<string | undefined> {

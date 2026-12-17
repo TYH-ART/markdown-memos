@@ -30,15 +30,6 @@ export function wxBridgeAttachments(meta: MemoFrontmatter, content: string): Mem
 export class OriginalTransfers {
   private readonly active = new Map<string, { promise: Promise<void>; percent: number; listeners: Set<(p: number) => void> }>();
 
-  public async clearVideo(adapter: DataAdapter, attachment: MemoAttachment): Promise<void> {
-    const { path, original } = attachment;
-    if (!original || !attachment.mime.startsWith("video/") ||
-        !/^\.wxbridge-originals\/[a-f0-9]{32}\.[a-z0-9]{1,12}$/i.test(path) ||
-        path.split("/")[1].split(".")[0] !== original.token) throw new Error("无效的视频缓存路径");
-    if (this.active.has(path)) throw new Error("视频正在接收，请稍后重试");
-    if (await adapter.exists(path)) await adapter.remove(path);
-  }
-
   public observe(path: string, listener: (p: number) => void): void {
     const job = this.active.get(path);
     if (job) {

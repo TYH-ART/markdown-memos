@@ -1,6 +1,6 @@
 {
   "name": "markdown-memos",
-  "version": "1.0.11",
+  "version": "1.0.12",
   "description": "Capture notes, tasks, and photos in a searchable timeline, with one Markdown file per memo.",
   "main": "main.js",
   "scripts": {

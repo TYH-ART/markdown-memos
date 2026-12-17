@@ -293,30 +293,13 @@ export class MemoCard {
     const state: unknown = this.app.loadLocalStorage?.(key);
     const folder = this.memo.file.parent?.path ?? this.repository.folder;
     const offloaded = video.path && this.app.loadLocalStorage?.(localVideoKey(video)) === video.path;
-    const reset = async (): Promise<void> => {
-      const checking = new Notice("正在核对云端副本…", 0);
-      const player = host.querySelector("video");
-      player?.pause();
-      player?.removeAttribute("src");
-      player?.load();
-      try {
-        const bytes = await service.localVideos.reset(video, [folder + "/_attachments", service.folder]);
-        this.app.saveLocalStorage(key, "paused");
-        new Notice("已恢复为待接收，" + (typeof bytes === "number" ? "本机释放 " + formatFileSize(bytes) : bytes));
-      } catch (error) {
-        this.app.saveLocalStorage(key, "paused");
-        new Notice("已恢复为待接收，清理未完成：" + errorMessage(error));
-      } finally { checking.hide(); }
-      host.empty();
-      await this.renderBridgeVideo(host, list, video);
-    };
     const showPlayer = (local: string): void => {
-      if (this.app.loadLocalStorage?.(key) === "requested") this.app.saveLocalStorage(key, null);
+      if (state === "paused" || this.app.loadLocalStorage?.(key) === "requested") this.app.saveLocalStorage(key, null);
       host.empty();
       const stored = this.memo.attachments.find(a => a.path === video.path);
       const name = video.path.split("/").pop() ?? "视频";
       const attachment = stored ?? { path: video.path, name, mime: inferMime(name), managed: true, size: video.size };
-      list.renderAttachment(host, { ...attachment, localPath: local }, video.poster, true, { onResetVideo: () => void reset() });
+      list.renderAttachment(host, { ...attachment, localPath: local }, video.poster, true);
       if (host.isConnected && service.consumePlaybackRequest(video.token)) void host.querySelector("video")?.play().catch(() => undefined);
     };
     const button = host.createEl("button", { cls: "obsidian-memos-receive-video", attr: { type: "button", "aria-label": "接收视频" } });
@@ -387,7 +370,7 @@ export class MemoCard {
       const receive = async (): Promise<void> => {
         if (offloaded) {
           showProgress(0, 0);
-          const local = await service.localVideos.restore(video, showProgress);
+          const local = await service.recoverLegacyVideo(video, showProgress);
           this.app.saveLocalStorage(key, null);
           if (host.contains(button)) showPlayer(local);
           return;
@@ -405,12 +388,10 @@ export class MemoCard {
         .finally(() => { button.disabled = false; });
     });
     if (offloaded) {
-      if (state === "paused") return;
       const local = await service.bridgeFiles.localPath(adapter, video);
       if (local) showPlayer(local);
       return;
     }
-    if (state === "paused") return;
     if (video.path) await checkProgress();
     else {
       const request = await adapter.stat(folder + "/_wxbridge_requests/" + video.token + ".md");

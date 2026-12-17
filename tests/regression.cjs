@@ -1107,13 +1107,6 @@ test('Mobile attachment long-press menu exposes Save to Gallery and Share for me
   assert.deepEqual(menus[0].map(i => i.title), ['保存到相册', '转发', '下载', '删除']);
   assert.deepEqual(menus[1].map(i => i.title), ['转发', '下载', '删除']);
   assert.deepEqual(menus[2].map(i => i.title), ['下载', '删除']);
-  for (const isMobile of [true, false]) {
-    let reset = false;
-    openAttachmentContextMenu({}, { isMobile, isMedia: true, onResetVideo: () => { reset = true; }, onRemove: assert.fail });
-    const action = menus.at(-1).find(i => i.title.includes('恢复为待接收'));
-    action.cb();
-    assert.ok(reset);
-  }
 });
 
 test('Mobile gallery save writes Android DCIM without overwriting and share normalizes media filenames for MIME detection', async () => {
@@ -1360,12 +1353,10 @@ test('out-of-order vault sync assembles verified video bytes without gallery wri
   assert.equal(results[0], results[1]);
   assert.equal(data.get(results[0]).toString(), 'abcdef');
   assert(data.has('.wxbridge-originals/.nomedia'));
-  assert.equal(await files.clearCache(adapter, video), 6);
-  assert(!data.has(results[0]));
   assert(data.has(path));
   assert.equal(await files.localPath(adapter, video), results[0]);
   assert.equal(data.get(results[0]).toString(), 'abcdef');
-  await assert.rejects(files.clearCache(adapter, { ...video, token: '../other' }), /无效/);
+  await assert.rejects(files.localPath(adapter, { ...video, token: '../other' }), /无效/);
   assert(![...data.keys()].some(p => /DCIM|Pictures|Movies|assembling/.test(p)));
 });
 
@@ -1396,18 +1387,17 @@ test('The cover switches from the receive arrow to a byte-based sector and then 
   const paths = new Set(), states = new Map();
   const adapter = { exists: async path => paths.has(path), mkdir: async path => paths.add(path),
     write: async path => paths.add(path), stat: async p => bytes && !p.startsWith('.') ? { type: 'file', size: bytes } : null };
-  const service = { localVideos: { reset: async () => 80 }, bridgeFiles: new BridgeVideoFiles(), requestPlayback: token => { playback = token; }, consumePlaybackRequest: () => false };
+  const service = { bridgeFiles: new BridgeVideoFiles(), requestPlayback: token => { playback = token; }, consumePlaybackRequest: () => false };
   const card = { options: { attachmentService: service }, app: { vault: { adapter } }, memo: { file: { parent: { path: 'Memos' } }, attachments: [] } };
   const video = { token: 'd'.repeat(32), path: '', size: 80 };
   const host = new Element();
   host.isConnected = true;
   host.querySelector = () => null;
-  let reset;
   card.app.loadLocalStorage = key => states.get(key);
   card.app.saveLocalStorage = (key, value) => states.set(key, value);
   card.renderBridgeVideo = MemoCard.prototype.renderBridgeVideo;
   const list = { renderAttachment: (host, a, poster, inline, options) => {
-    reset = options.onResetVideo;
+    assert.equal(options, undefined);
     host.createEl('video', { attr: { src: a.localPath } });
   } };
   const render = () => MemoCard.prototype.renderBridgeVideo.call(card, host, list, video);
@@ -1463,15 +1453,21 @@ test('The cover switches from the receive arrow to a byte-based sector and then 
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(host.children.map(el => el.tag), ['video']);
   assert.equal(host.children[0].attrs.src, video.path);
-  reset();
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(host.children[0].children[0].text, '↓');
+  const key = 'markdown-memos-video-' + video.token;
+  states.set(key, 'paused');
+  host.empty();
+  await render();
+  assert.equal(host.children[0].attrs.src, video.path);
+  assert.equal(states.get(key), null);
+  states.set('markdown-memos-offloaded-' + video.token, video.path);
+  bytes = 0;
   host.empty();
   await render();
   assert.equal(host.children[0].children[0].text, '↓');
+  service.recoverLegacyVideo = async () => 'cached.mp4';
   host.children[0].dispatchEvent(new Event('click'));
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(host.children[0].attrs.src, video.path);
+  assert.equal(host.children[0].attrs.src, 'cached.mp4');
 });
 
 function feedFixture(mobile = false) {
@@ -1667,95 +1663,6 @@ test('Pending video counts only its own visible chunks without double-counting a
   assert.equal(await pendingVideoBytes(adapter, folder, token), 8);
 });
 
-test('Legacy video reset only removes the matching private cache file', async () => {
-  const { OriginalTransfers } = load('src/services/WxBridgeOriginal.ts', { obsidian: {} });
-  const service = new OriginalTransfers(), token = 'c'.repeat(32), removed = [];
-  const adapter = { exists: async () => true, remove: async p => removed.push(p) };
-  const item = { original: { token }, mime: 'video/mp4', path: '.wxbridge-originals/' + token + '.mp4' };
-  await assert.rejects(service.clearVideo(adapter, { ...item, path: 'Memos/_attachments/movie.mp4' }));
-  await service.clearVideo(adapter, item);
-  assert.deepEqual(removed, [item.path]);
-});
-
-test('Video eviction checks Fast Note Sync, isolates delayed deletes and restores only one private copy', async () => {
-  const token = 'b'.repeat(32), folder = 'Memos/_attachments', path = folder + '/original-video-' + token + '.mp4';
-  const chunks = ['abc', 'def'].map(value => Buffer.from(value));
-  const parts = chunks.map(data => require('node:crypto').createHash('sha256').update(data).digest('hex'));
-  const names = parts.map(hash => path + '.parts/' + hash + '.bin');
-  const cache = '.wxbridge-originals/' + token + '.mp4';
-  const video = { token, path, parts, size: 6 };
-  const remote = new Map(names.map((p, i) => [p, chunks[i]]));
-  const data = new Map([...remote, [path, Buffer.from('abcdef')], [cache, Buffer.from('abcdef')],
-    ['.stignore', Buffer.from('/existing\n')], ['.stfolder', Buffer.alloc(0)], [path + '.parts/notes.md', Buffer.from('keep')]]);
-  const timers = [], guarded = new Set(), removed = [], states = new Map();
-  const client = {
-    settings: { api: 'https://sync.example', apiToken: 'example', vault: 'demo', syncEnabled: true, syncUpdateDelay: 250 },
-    isIgnoredFile: p => guarded.has(p), addIgnoredFile: p => guarded.add(p), removeIgnoredFile: p => guarded.delete(p),
-    fileHashManager: { removeFileHash: p => removed.push(p) },
-  };
-  const stat = p => data.has(p) ? { type: 'file', size: data.get(p).length, mtime: 1 } : null;
-  const adapter = {
-    stat: async p => stat(p), exists: async p => data.has(p), read: async p => data.get(p).toString(),
-    mkdir: async p => data.set(p, Buffer.alloc(0)), write: async (p, s) => data.set(p, Buffer.from(s)),
-    writeBinary: async (p, b) => data.set(p, Buffer.from(b)), readBinary: async p => Uint8Array.from(data.get(p)).buffer,
-    appendBinary: async (p, b) => data.set(p, Buffer.concat([data.get(p), Buffer.from(b)])),
-    rename: async (a, b) => { data.set(b, data.get(a)); data.delete(a); }, remove: async p => data.delete(p),
-  };
-  const app = { plugins: { plugins: { 'fast-note-sync': client } },
-    saveLocalStorage: (k, v) => states.set(k, v), loadLocalStorage: k => states.get(k),
-    vault: { adapter, getFileByPath: p => ({ path: p, stat: stat(p) }), delete: async file => {
-      assert.ok(guarded.has(file.path));
-      assert.ok(data.get('.stignore').toString().includes('/' + path + '.parts\n'));
-      data.delete(file.path);
-    } } };
-  const env = { window: { setTimeout: (fn, ms) => { if (ms === 3000) return fn(); assert.ok(ms > 3250 - 1); timers.push(fn); } },
-    obsidian: { requireApiVersion: () => true, requestUrl: async ({ url }) => {
-      const parsed = new URL(url), p = parsed.searchParams.get('path');
-      if (!remote.has(p)) return { status: 404 };
-      return { status: 200, json: { data: { path: p, size: remote.get(p).length } }, arrayBuffer: Uint8Array.from(remote.get(p)).buffer };
-    } } };
-  const { LocalVideoStorage } = load('src/services/LocalVideoStorage.ts', env);
-  const denied = load('src/services/LocalVideoStorage.ts', { obsidian: { requestUrl: async () => ({
-    status: 200, json: { code: 315, message: 'Auth token Scope restricted' },
-  }) } });
-  const { BridgeVideoFiles } = load('src/services/WxBridgeVideo.ts', env);
-  const files = new BridgeVideoFiles(), storage = new LocalVideoStorage(app, files);
-  await assert.rejects(storage.offload({ ...video, path: folder + '/other.mp4' }, [folder]));
-  const restricted = new denied.LocalVideoStorage(app, files);
-  assert.match(await restricted.reset(video, [folder]), /权限不足/);
-  assert.ok(!data.has(cache) && data.has(path) && names.every(p => data.has(p)));
-  data.set(cache, Buffer.from('abcdef'));
-  assert.equal(states.size, 0);
-  remote.delete(names[1]);
-  await assert.rejects(storage.offload(video, [folder]));
-  assert.ok(data.has(path) && data.has(cache) && data.has(names[0]) && data.has(names[1]));
-  remote.set(names[1], chunks[1]);
-  assert.equal(await storage.offload(video, [folder]), 18);
-  assert.deepEqual(removed, [path, ...names]);
-  assert.ok(removed.every(p => guarded.has(p) && !data.has(p)));
-  assert.ok(!data.has(cache) && data.has(path + '.parts/notes.md'));
-  assert.ok(data.get('.stignore').toString().endsWith('/existing\n'));
-  timers.forEach(fn => fn());
-  assert.equal(guarded.size, 0);
-  remote.set(names[1], Buffer.from('bad'));
-  await assert.rejects(storage.restore(video, () => {}), /校验/);
-  assert.ok(!data.has(cache) && !data.has(cache + '.assembling'));
-  remote.set(names[1], chunks[1]);
-  const progress = [];
-  assert.equal(await storage.restore(video, (_, bytes) => progress.push(bytes)), cache);
-  assert.deepEqual(progress, [3, 6]);
-  assert.equal(data.get(cache).toString(), 'abcdef');
-  assert.ok(removed.every(p => !data.has(p)));
-  assert.equal(await storage.offload(video, [folder]), 6);
-  assert.equal(remote.size, 2);
-  const single = { ...video, parts: undefined };
-  data.set(path, Buffer.from('abcdef'));
-  remote.set(path, Buffer.from('abcdef'));
-  assert.equal(await storage.offload(single, [folder]), 6);
-  assert.equal(await storage.restore(single, () => {}), cache);
-  assert.equal(await files.localPath(adapter, single), cache);
-});
-
 test('Editing preserves the feed or reading scroll and matches repeated text near the tap', () => {
   const { preserveEditPosition, sourceOffset } = load('src/components/EditorSizing.ts');
   const source = '**相同文本**\n' + '内容'.repeat(100) + '\n**相同文本**';
@@ -1798,4 +1705,39 @@ test('Fast Note Sync desktop staging counts actual chunks before publication wit
   const progress = [];
   await new BridgeVideoFiles().localPath(adapter, { ...video, token: 'a'.repeat(32) }, (p, n) => progress.push([p, n]), active.bytes);
   assert.deepEqual(progress, [[60, 60]]);
+});
+
+test('Previously offloaded copies support download only and reject permission errors as video bytes', async () => {
+  const token = 'b'.repeat(32), path = 'Memos/_attachments/original-video-' + token + '.mp4';
+  const video = { token, path, size: 6 };
+  let allowed = false, marked = false;
+  const { AttachmentService } = load('src/services/AttachmentService.ts', { obsidian: {
+    Modal: class {}, FuzzySuggestModal: class {}, requireApiVersion: () => true,
+    requestUrl: async ({ method = 'GET' }) => {
+      assert.equal(method, 'GET');
+      return { status: 200, headers: { 'content-type': allowed ? 'video/mp4' : 'application/json' },
+        arrayBuffer: new ArrayBuffer(6) };
+    },
+  } });
+  const cache = '.wxbridge-originals/' + token + '.mp4', data = new Map();
+  const adapter = {
+    exists: async p => data.has(p), mkdir: async p => data.set(p, 0),
+    stat: async p => data.has(p) ? { size: data.get(p) } : null,
+    writeBinary: async (p, b) => data.set(p, b.byteLength),
+    appendBinary: async (p, b) => data.set(p, data.get(p) + b.byteLength),
+    rename: async (p, q) => { data.set(q, data.get(p)); data.delete(p); },
+    remove: async p => { assert.equal(p, cache + '.assembling'); data.delete(p); },
+  };
+  const service = new AttachmentService({ vault: { adapter },
+    loadLocalStorage: key => marked && key === 'markdown-memos-offloaded-' + token ? path : null,
+    plugins: { plugins: { 'fast-note-sync': { settings: { api: 'https://sync.example', vault: 'demo', apiToken: 'example' } } } },
+  }, {}, () => ({}));
+  const recover = () => service.recoverLegacyVideo(video, () => {});
+  await assert.rejects(recover(), /记录已变更/);
+  marked = true;
+  await assert.rejects(recover(), /无法下载/);
+  assert.equal(data.has(cache), false);
+  allowed = true;
+  assert.equal(await recover(), cache);
+  assert.equal(data.get(cache), 6);
 });
