@@ -884,18 +884,17 @@ test('Mobile notebook long press opens the 3-item menu without selecting, and dr
   send(doc, 'pointerup', { ...down, clientY: 60 });
 });
 
-test('iPhone leaves editing to the system and keeps multiline title handling', () => {
-  const env = { obsidian: { Platform: { isIosApp: true, isMobile: true, isPhone: true } } };
-  const { openTextEditingMenu } = load('src/components/TextEditingMenu.ts', env);
+for (const Platform of [{ isIosApp: true, isPhone: true }, { isAndroidApp: true }])
+test(`Phone title handles multiline paste on ${Platform.isIosApp ? 'iPhone' : 'Android'}`, () => {
+  const env = { obsidian: { Platform } };
   const { bindTitleToBody } = load('src/components/TitleBodyInput.ts', env);
   for (const type of ['paste', 'beforeinput']) {
     const title = new Control('前旧后'), body = new Control('原文');
     for (const field of [title, body]) {
       field.classList = new Set();
-      openTextEditingMenu(field, { stopPropagation() {}, preventDefault: () => assert.fail('native menu blocked') });
     }
     bindTitleToBody(title, body);
-    assert.ok(title.classList.has('memos-iphone-input') && body.classList.has('memos-iphone-input'));
+    assert.ok(title.classList.has('memos-phone-input') && body.classList.has('memos-phone-input'));
     assert.equal(send(body, 'paste', {}).defaultPrevented, false);
     title.setSelectionRange(1, 2);
     const data = '新\r\n内容';
@@ -907,18 +906,18 @@ test('iPhone leaves editing to the system and keeps multiline title handling', (
   }
 });
 
-test('iPhone paste handles files or items once and leaves rich text alone', () => {
-  const { iphonePasteImages } = load('src/components/MobileEditing.ts', { obsidian: {} });
+test('Phone paste handles files or items once and leaves rich text alone', () => {
+  const { mobilePasteImages } = load('src/components/MobileEditing.ts', { obsidian: {} });
   const file = { size: 42, type: 'image/png' };
   const data = { files: [file], items: [{ kind: 'file', getAsFile: () => file }], getData: () => '' };
-  assert.deepEqual(iphonePasteImages(data), [file]);
-  assert.deepEqual(iphonePasteImages({ ...data, files: [] }), [file]);
-  assert.deepEqual(iphonePasteImages({ ...data, getData: () => 'text' }), []);
-  assert.deepEqual(iphonePasteImages(null), []);
+  assert.deepEqual(mobilePasteImages(data), [file]);
+  assert.deepEqual(mobilePasteImages({ ...data, files: [] }), [file]);
+  assert.deepEqual(mobilePasteImages({ ...data, getData: () => 'text' }), []);
+  assert.deepEqual(mobilePasteImages(null), []);
 });
 
-test('Android, iPad and desktop emulation do not use iPhone editing', () => {
-  for (const Platform of [{ isAndroidApp: true, isPhone: true }, { isIosApp: true, isTablet: true }, { isDesktopApp: true, isMobile: true }]) {
+test('iPad and desktop emulation keep default editing', () => {
+  for (const Platform of [{ isIosApp: true, isTablet: true }, { isDesktopApp: true, isMobile: true }]) {
     const env = { obsidian: { Platform } };
     const { bindTitleToBody } = load('src/components/TitleBodyInput.ts', env);
     const title = new Control('old');
@@ -928,7 +927,10 @@ test('Android, iPad and desktop emulation do not use iPhone editing', () => {
   }
 });
 
-test('Android text editing menu opens as a WeChat-style vertical popover below the caret bar', async () => {
+for (const Platform of [{ isMobile: true, isAndroidApp: true }, { isMobile: true, isIosApp: true, isPhone: true }])
+test(`${Platform.isIosApp ? 'iPhone' : 'Android'} long press opens the same editing menu below the caret`, async () => {
+  let hold, copied;
+
   let nativeMenuOpened = false;
   class Menu {
     addItem() {}
@@ -971,17 +973,18 @@ test('Android text editing menu opens as a WeChat-style vertical popover below t
   const win = Object.assign(new EventTarget(), {
     innerWidth: 390,
     innerHeight: 844,
-    setTimeout() { return 1; },
+    setTimeout(fn, ms) { if (ms === 450) hold = fn; return 1; },
+    clearTimeout() { hold = undefined; },
     getComputedStyle: () => ({ lineHeight: '20px', fontSize: '15px', borderLeftWidth: '1px', borderTopWidth: '1px', wordBreak: 'normal' }),
     Capacitor: {
       isPluginAvailable: () => true,
-      Plugins: { Clipboard: { read: async () => ({ value: '来自手机剪贴板' }), write: async () => {} } },
+      Plugins: { Clipboard: { read: async () => ({ value: '来自手机剪贴板' }), write: async ({ string }) => { copied = string; } } },
     },
   });
   doc.defaultView = win;
 
-  const { openTextEditingMenu } = load('src/components/TextEditingMenu.ts', {
-    obsidian: { Menu, Platform: { isMobile: true, isAndroidApp: true }, setIcon() {}, Notice: class {} },
+  const { openTextEditingMenu, bindMobileEditHold } = load('src/components/TextEditingMenu.ts', {
+    obsidian: { Menu, Platform, setIcon() {}, Notice: class {} },
     window: win,
   });
   const input = Object.assign(new Control('abc'), {
@@ -995,7 +998,13 @@ test('Android text editing menu opens as a WeChat-style vertical popover below t
     setRangeText(text, start, end) { this.value = this.value.slice(0, start) + text + this.value.slice(end); },
   });
   input.setSelectionRange(3, 3);
-  openTextEditingMenu(input, { preventDefault() {}, stopPropagation() {}, clientX: 50, clientY: 220 });
+  bindMobileEditHold(new Control(''), input);
+  const point = { isPrimary: true, pointerType: 'touch', clientX: 50, clientY: 220 };
+  send(input, 'pointerdown', point);
+  send(input, 'pointermove', { ...point, clientY: 240 });
+  assert.equal(hold, undefined);
+  send(input, 'pointerdown', point);
+  hold();
   assert.equal(nativeMenuOpened, false);
   assert.match(menuNode.cls, /is-column/);
   assert.ok(parseInt(menuNode.style.top, 10) > 220);
@@ -1003,6 +1012,11 @@ test('Android text editing menu opens as a WeChat-style vertical popover below t
   send(createdButtons[0], 'click', {});
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(input.value, 'abc来自手机剪贴板');
+  input.setSelectionRange(0, 3);
+  openTextEditingMenu(input, { preventDefault() {}, stopPropagation() {}, ...point });
+  assert.equal(createdButtons.length, 4);
+  send(createdButtons[1], 'click', {});
+  assert.equal(copied, 'abc');
 });
 
 test('Global search sidebar renders only matched notebooks with match counts and matching items', () => {
@@ -1576,22 +1590,23 @@ test('Mobile refresh still uses the full mobile rendering path', async () => {
   assert.equal(host.renders, 11);
 });
 
-test('Windows refreshes cached cards when synced image data arrives', () => {
-  const Platform = { isWin: true };
+for (const os of ['isWin', 'isMacOS', 'isIosApp', 'isAndroidApp'])
+test(`${os} refreshes cached cards when synced image data arrives`, () => {
+  const Platform = { [os]: true };
   const { MemoCard } = load('src/components/MemoCard.ts', { obsidian: { Platform, Modal: class {}, FuzzySuggestModal: class {} } });
   const memo = { file: {}, attachments: [{ path: 'a.jpg', name: 'a.jpg', mime: 'image/jpeg' }] };
   let file = null;
   const card = Object.assign(Object.create(MemoCard.prototype), {
     memo, options: {}, article: { hasClass: () => false }, app: { vault: { getFileByPath: () => file } }
   });
-  card.imageState = card.windowsImageState();
+  card.imageState = card.syncedImageState();
   assert.ok(card.canReuse(memo));
   file = { path: 'a.jpg', stat: { size: 0, mtime: 1 } };
   assert.equal(card.canReuse(memo), false);
-  card.imageState = card.windowsImageState();
+  card.imageState = card.syncedImageState();
   file.stat.size = 42;
   assert.equal(card.canReuse(memo), false);
-  Platform.isWin = false;
+  card.imageState = card.syncedImageState();
   assert.ok(card.canReuse(memo));
 });
 

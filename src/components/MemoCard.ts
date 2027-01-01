@@ -9,7 +9,7 @@ import type { MemoAttachment, MemoRecord } from "../types";
 import { errorMessage, joinMemoContent, splitMemoContent } from "../utils";
 import { bindMobileSelection } from "./MobileSelection";
 import { formatFileSize, MemoAttachmentList } from "./MemoAttachmentList";
-import { openReadingCopyMenu, openTextEditingMenu } from "./TextEditingMenu";
+import { openReadingCopyMenu, bindMobileEditHold, openTextEditingMenu } from "./TextEditingMenu";
 import { bindTitleToBody } from "./TitleBodyInput";
 import { bindMobileDoubleTap } from "./MobileDoubleTap";
 import { preserveEditPosition, resizeEditor } from "./EditorSizing";
@@ -160,8 +160,8 @@ export class MemoCard {
 
   private imageState?: string;
 
-  private windowsImageState(): string | undefined {
-    if (!Platform?.isWin) return undefined;
+  private syncedImageState(): string | undefined {
+    if (!this.memo.attachments.length) return undefined;
     // Sync can create the memo before its photos. Snapshot values because TFile is mutable.
     return JSON.stringify(this.memo.attachments
       .filter(a => !a.original && (a.mime.startsWith("image/") || inferMime(a.name).startsWith("image/")))
@@ -177,7 +177,7 @@ export class MemoCard {
     // TFile is mutable and links back to the vault. Compare only memo data.
     const snapshot = (record: MemoRecord) => JSON.stringify({ ...record, file: undefined, content: undefined });
     try {
-      return snapshot(this.memo) === snapshot(memo) && (!Platform?.isWin || this.imageState === this.windowsImageState());
+      return snapshot(this.memo) === snapshot(memo) && (!memo.attachments?.length || this.imageState === this.syncedImageState());
     } catch {
       return false;
     }
@@ -197,7 +197,7 @@ export class MemoCard {
 
 
   private async renderDisplay(): Promise<void> {
-    this.imageState = this.windowsImageState();
+    this.imageState = this.syncedImageState();
     this.stopSelection?.();
     if (this.options.isMobileLayout?.()) this.stopSelection = bindMobileSelection(this.display);
     this.unloadMarkdownChild();
@@ -449,6 +449,7 @@ export class MemoCard {
     titleInput.addEventListener("input", updateDraft);
     textarea.addEventListener("input", updateDraft);
     bindTitleToBody(titleInput, textarea);
+    bindMobileEditHold(titleInput, textarea);
     titleInput.addEventListener("focus", () => { this.editorTagTarget = titleInput; });
     textarea.addEventListener("focus", () => { this.editorTagTarget = textarea; });
     titleInput.addEventListener("scroll", () => { titleMirror.scrollLeft = titleInput.scrollLeft; });

@@ -2,7 +2,7 @@ import { Menu, Notice, Platform } from "obsidian";
 import { errorMessage, memoClipboardText, splitMemoContent } from "../utils";
 import { caretViewportRect, showFloatingMenu } from "./FloatingMenu";
 import { pasteMultilineTitle } from "./TitleBodyInput";
-import { mobileEditingPlatform } from "./MobileEditing";
+import { isPhoneEditor } from "./MobileEditing";
 
 export type TextEditingControl = HTMLInputElement | HTMLTextAreaElement;
 
@@ -90,14 +90,38 @@ function isMobileEditingControl(control: TextEditingControl): boolean {
   return typeof closest === "function" && Boolean(closest.call(control, ".is-mobile"));
 }
 
-export function openTextEditingMenu(control: TextEditingControl, event: MouseEvent, bodyForTitle?: HTMLTextAreaElement): void {
-  if (mobileEditingPlatform() === "iphone") {
-    // Keep WebKit's native selection and Paste action, without a second clipboard read.
-    event.stopPropagation();
-    return;
+// WebKit can omit contextmenu on a long press. Use the same menu on both phones.
+export function bindMobileEditHold(title: TextEditingControl, body: HTMLTextAreaElement): void {
+  if (!isPhoneEditor()) return;
+  for (const control of [title, body]) {
+    let press: PointerEvent | undefined;
+    let timer: number | undefined;
+    const cancel = (): void => {
+      window.clearTimeout(timer);
+      press = undefined;
+    };
+    control.addEventListener("pointerdown", raw => {
+      cancel();
+      const event = raw as PointerEvent;
+      if (!event.isPrimary || event.pointerType !== "touch") return;
+      press = event;
+      timer = window.setTimeout(() => {
+        cancel();
+        if (control.isConnected) openTextEditingMenu(control, event, control === title ? body : undefined);
+      }, 450);
+    });
+    control.addEventListener("pointermove", raw => {
+      const event = raw as PointerEvent;
+      if (press && Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) > 8) cancel();
+    });
+    for (const type of ["pointerup", "pointercancel", "contextmenu", "blur"]) control.addEventListener(type, cancel);
   }
+}
+
+export function openTextEditingMenu(control: TextEditingControl, event: MouseEvent, bodyForTitle?: HTMLTextAreaElement): void {
   event.preventDefault();
   event.stopPropagation();
+  if (control.classList.contains?.("has-memo-edit-menu")) return;
   const start = control.selectionStart ?? 0;
   const end = control.selectionEnd ?? start;
   const hasSelection = end > start;
@@ -121,6 +145,14 @@ export function openTextEditingMenu(control: TextEditingControl, event: MouseEve
         bottom: Number.isFinite(event.clientY) && event.clientY > 0 ? event.clientY + 10 : (rect ? rect.bottom : 48),
       };
     showFloatingMenu(control.ownerDocument, anchor, [
+      ...(hasSelection ? [{
+        title: "复制", icon: "copy",
+        onClick: () => void writeClipboardText(selected, control.ownerDocument)
+          .catch(error => { new Notice(`复制失败：${errorMessage(error)}`); }),
+      }, {
+        title: "剪切", icon: "scissors",
+        onClick: () => void cutSelection(control, start, end),
+      }] : []),
       {
         title: "粘贴",
         icon: "clipboard-paste",

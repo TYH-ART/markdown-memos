@@ -1,5 +1,5 @@
 import { Notice } from "obsidian";
-import { mobileEditingPlatform } from "./MobileEditing";
+import { isPhoneEditor } from "./MobileEditing";
 
 export function boundedTitle(value: string): [string, string] {
   const encoder = new TextEncoder();
@@ -14,9 +14,9 @@ export function boundedTitle(value: string): [string, string] {
 
 /** Share the same single-line title behavior with hardware and mobile keyboards. */
 export function bindTitleToBody(title: HTMLInputElement | HTMLTextAreaElement, body: HTMLTextAreaElement): void {
-  if (mobileEditingPlatform() === "iphone") {
-    title.classList.add("memos-iphone-input");
-    body.classList.add("memos-iphone-input");
+  if (isPhoneEditor()) {
+    title.classList.add("memos-phone-input");
+    body.classList.add("memos-phone-input");
     // Some keyboard paste actions expose text only at beforeinput.
     title.addEventListener("beforeinput", rawEvent => {
       const event = rawEvent as InputEvent;

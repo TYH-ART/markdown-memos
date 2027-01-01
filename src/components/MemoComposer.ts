@@ -10,9 +10,9 @@ import { isMobileVideo, mountMobileVideo } from "./MobileVideoPlayer";
 import { prepareVideoThumbnail } from "../services/VideoThumbnail";
 import { openAttachmentContextMenu } from "./MemoAttachmentList";
 import { createTagSuggestionControl } from "./TagSuggestionControl";
-import { openTextEditingMenu } from "./TextEditingMenu";
+import { bindMobileEditHold, openTextEditingMenu } from "./TextEditingMenu";
 import { bindTitleToBody } from "./TitleBodyInput";
-import { iphonePasteImages, mobileEditingPlatform } from "./MobileEditing";
+import { mobilePasteImages, isPhoneEditor } from "./MobileEditing";
 
 type PendingAttachment =
   | { kind: "external"; file: File; name: string; mime: string; size: number; previewUrl?: string }
@@ -124,10 +124,10 @@ export class MemoComposer {
       }
     });
     owner.registerDomEvent(composer, "paste", (event: ClipboardEvent) => {
-      if (mobileEditingPlatform() === "iphone") {
+      if (isPhoneEditor()) {
         if (event.defaultPrevented || !this.attachmentService || this.submitting ||
             (event.target !== this.titleInput && event.target !== this.textarea)) return;
-        const images = iphonePasteImages(event.clipboardData);
+        const images = mobilePasteImages(event.clipboardData);
         if (images.length) {
           event.preventDefault();
           this.addPendingExternalFiles(images);
@@ -222,6 +222,7 @@ export class MemoComposer {
       }
     });
     bindTitleToBody(this.titleInput, this.textarea);
+    bindMobileEditHold(this.titleInput, this.textarea);
     owner.registerDomEvent(this.textarea, "keydown", submitFromKeyboard);
     owner.registerDomEvent(this.textarea, "keydown", (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.key !== "ArrowUp") return;

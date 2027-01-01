@@ -1,13 +1,11 @@
 import { Platform } from "obsidian";
 
 // A mobile layout can also be the desktop emulator. Only change native phones.
-export function mobileEditingPlatform(): "iphone" | "android" | "other" {
-  if (Platform?.isAndroidApp) return "android";
-  if (Platform?.isIosApp && Platform.isPhone) return "iphone";
-  return "other";
+export function isPhoneEditor(): boolean {
+  return Boolean(Platform?.isAndroidApp || (Platform?.isIosApp && !Platform.isTablet));
 }
 
-export function iphonePasteImages(data: DataTransfer | null): File[] {
+export function mobilePasteImages(data: DataTransfer | null): File[] {
   // Rich text may include an image representation. Keep the user's text.
   if (!data || data.getData("text/plain")) return [];
   const image = (file: File | null): file is File =>

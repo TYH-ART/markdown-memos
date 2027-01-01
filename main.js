@@ -3008,13 +3008,11 @@ var import_obsidian16 = require("obsidian");
 
 // src/components/MobileEditing.ts
 var import_obsidian15 = require("obsidian");
-function mobileEditingPlatform() {
+function isPhoneEditor() {
   var _a, _b;
-  if ((_a = import_obsidian15.Platform) == null ? void 0 : _a.isAndroidApp) return "android";
-  if (((_b = import_obsidian15.Platform) == null ? void 0 : _b.isIosApp) && import_obsidian15.Platform.isPhone) return "iphone";
-  return "other";
+  return Boolean(((_a = import_obsidian15.Platform) == null ? void 0 : _a.isAndroidApp) || ((_b = import_obsidian15.Platform) == null ? void 0 : _b.isIosApp) && !import_obsidian15.Platform.isTablet);
 }
-function iphonePasteImages(data) {
+function mobilePasteImages(data) {
   var _a, _b;
   if (!data || data.getData("text/plain")) return [];
   const image = (file) => !!file && file.size > 0 && file.type.startsWith("image/");
@@ -3035,9 +3033,9 @@ function boundedTitle(value) {
   return [value.slice(0, length), value.slice(length)];
 }
 function bindTitleToBody(title, body) {
-  if (mobileEditingPlatform() === "iphone") {
-    title.classList.add("memos-iphone-input");
-    body.classList.add("memos-iphone-input");
+  if (isPhoneEditor()) {
+    title.classList.add("memos-phone-input");
+    body.classList.add("memos-phone-input");
     title.addEventListener("beforeinput", (rawEvent) => {
       var _a;
       const event = rawEvent;
@@ -3182,16 +3180,39 @@ function isMobileEditingControl(control) {
   const closest = control.closest;
   return typeof closest === "function" && Boolean(closest.call(control, ".is-mobile"));
 }
-function openTextEditingMenu(control, event, bodyForTitle) {
-  var _a, _b, _c;
-  if (mobileEditingPlatform() === "iphone") {
-    event.stopPropagation();
-    return;
+function bindMobileEditHold(title, body) {
+  if (!isPhoneEditor()) return;
+  for (const control of [title, body]) {
+    let press;
+    let timer;
+    const cancel = () => {
+      window.clearTimeout(timer);
+      press = void 0;
+    };
+    control.addEventListener("pointerdown", (raw) => {
+      cancel();
+      const event = raw;
+      if (!event.isPrimary || event.pointerType !== "touch") return;
+      press = event;
+      timer = window.setTimeout(() => {
+        cancel();
+        if (control.isConnected) openTextEditingMenu(control, event, control === title ? body : void 0);
+      }, 450);
+    });
+    control.addEventListener("pointermove", (raw) => {
+      const event = raw;
+      if (press && Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) > 8) cancel();
+    });
+    for (const type of ["pointerup", "pointercancel", "contextmenu", "blur"]) control.addEventListener(type, cancel);
   }
+}
+function openTextEditingMenu(control, event, bodyForTitle) {
+  var _a, _b, _c, _d, _e;
   event.preventDefault();
   event.stopPropagation();
-  const start = (_a = control.selectionStart) != null ? _a : 0;
-  const end = (_b = control.selectionEnd) != null ? _b : start;
+  if ((_b = (_a = control.classList).contains) == null ? void 0 : _b.call(_a, "has-memo-edit-menu")) return;
+  const start = (_c = control.selectionStart) != null ? _c : 0;
+  const end = (_d = control.selectionEnd) != null ? _d : start;
   const hasSelection = end > start;
   const selected = control.value.slice(start, end);
   control.classList.add("has-memo-edit-menu");
@@ -3199,7 +3220,7 @@ function openTextEditingMenu(control, event, bodyForTitle) {
     control.classList.remove("has-memo-edit-menu");
     if (control.isConnected) control.focus({ preventScroll: true });
   };
-  if (isMobileEditingControl(control) && ((_c = control.ownerDocument) == null ? void 0 : _c.body)) {
+  if (isMobileEditingControl(control) && ((_e = control.ownerDocument) == null ? void 0 : _e.body)) {
     const caret = caretViewportRect(control, end);
     const rect = typeof control.getBoundingClientRect === "function" ? control.getBoundingClientRect() : void 0;
     const anchor = caret ? { x: caret.x + 6, top: caret.top, bottom: caret.bottom } : {
@@ -3208,6 +3229,17 @@ function openTextEditingMenu(control, event, bodyForTitle) {
       bottom: Number.isFinite(event.clientY) && event.clientY > 0 ? event.clientY + 10 : rect ? rect.bottom : 48
     };
     showFloatingMenu(control.ownerDocument, anchor, [
+      ...hasSelection ? [{
+        title: "\u590D\u5236",
+        icon: "copy",
+        onClick: () => void writeClipboardText(selected, control.ownerDocument).catch((error) => {
+          new import_obsidian17.Notice(`\u590D\u5236\u5931\u8D25\uFF1A${errorMessage(error)}`);
+        })
+      }, {
+        title: "\u526A\u5207",
+        icon: "scissors",
+        onClick: () => void cutSelection(control, start, end)
+      }] : [],
       {
         title: "\u7C98\u8D34",
         icon: "clipboard-paste",
@@ -3532,9 +3564,8 @@ var MemoCard = class {
   get path() {
     return this.memo.file.path;
   }
-  windowsImageState() {
-    var _a;
-    if (!((_a = import_obsidian18.Platform) == null ? void 0 : _a.isWin)) return void 0;
+  syncedImageState() {
+    if (!this.memo.attachments.length) return void 0;
     return JSON.stringify(this.memo.attachments.filter((a) => !a.original && (a.mime.startsWith("image/") || inferMime(a.name).startsWith("image/"))).map((a) => {
       const file = this.app.vault.getFileByPath(a.path);
       return file && [file.path, file.stat.size, file.stat.mtime];
@@ -3545,7 +3576,7 @@ var MemoCard = class {
     if (this.article.hasClass("is-editing") || this.memo.file !== memo.file || this.options.notebookName !== notebookName || this.memo.content !== memo.content) return false;
     const snapshot = (record) => JSON.stringify({ ...record, file: void 0, content: void 0 });
     try {
-      return snapshot(this.memo) === snapshot(memo) && (!((_a = import_obsidian18.Platform) == null ? void 0 : _a.isWin) || this.imageState === this.windowsImageState());
+      return snapshot(this.memo) === snapshot(memo) && (!((_a = memo.attachments) == null ? void 0 : _a.length) || this.imageState === this.syncedImageState());
     } catch (e) {
       return false;
     }
@@ -3563,7 +3594,7 @@ var MemoCard = class {
   }
   async renderDisplay() {
     var _a, _b, _c, _d, _e, _f;
-    this.imageState = this.windowsImageState();
+    this.imageState = this.syncedImageState();
     (_a = this.stopSelection) == null ? void 0 : _a.call(this);
     if ((_c = (_b = this.options).isMobileLayout) == null ? void 0 : _c.call(_b)) this.stopSelection = bindMobileSelection(this.display);
     this.unloadMarkdownChild();
@@ -3818,6 +3849,7 @@ var MemoCard = class {
     titleInput.addEventListener("input", updateDraft);
     textarea.addEventListener("input", updateDraft);
     bindTitleToBody(titleInput, textarea);
+    bindMobileEditHold(titleInput, textarea);
     titleInput.addEventListener("focus", () => {
       this.editorTagTarget = titleInput;
     });
@@ -4189,9 +4221,9 @@ var MemoComposer = class {
     });
     owner.registerDomEvent(composer, "paste", (event) => {
       var _a2, _b2;
-      if (mobileEditingPlatform() === "iphone") {
+      if (isPhoneEditor()) {
         if (event.defaultPrevented || !this.attachmentService || this.submitting || event.target !== this.titleInput && event.target !== this.textarea) return;
-        const images = iphonePasteImages(event.clipboardData);
+        const images = mobilePasteImages(event.clipboardData);
         if (images.length) {
           event.preventDefault();
           this.addPendingExternalFiles(images);
@@ -4285,6 +4317,7 @@ var MemoComposer = class {
       }
     });
     bindTitleToBody(this.titleInput, this.textarea);
+    bindMobileEditHold(this.titleInput, this.textarea);
     owner.registerDomEvent(this.textarea, "keydown", submitFromKeyboard);
     owner.registerDomEvent(this.textarea, "keydown", (event) => {
       var _a2;
